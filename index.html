@@ -1087,7 +1087,7 @@ function weekHtml() {
   ST.blocks = {};
   const per = days.map(d => viewBlocks(d));
   const crowd = Math.max(0, ...per.map(bl => Math.max(0, ...bl.map(b => bl.filter(x => PT.overlap(x.start, x.end, b.start, b.end)).length))));
-  const mode = V.wkMode === 'auto' ? 'line' : V.wkMode;
+  const mode = V.wkMode === 'auto' ? 'grid' : V.wkMode;
   const bar = `<div class="row wrap" style="padding:10px 14px 0"><div class="seg">${[['line', 'Horizontal'], ['grid', 'Vertical'], ['team', 'Par personne']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-a="wkMode" data-m="${k}">${l}</button>`).join('')}</div>
     ${mode === 'line' ? `<div class="seg">${days.map(d => `<button class="${V.wkDay === d || (V.wkDay !== 'all' && !days.includes(V.wkDay) && d === V.date) ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Semaine</button></div>` : ''}</div>`;
   if (mode === 'team') return bar + weekTeamHtml(days, per);
