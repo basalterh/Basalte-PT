@@ -108,6 +108,16 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .blk.dim{opacity:.22;filter:saturate(.4)}
 .pad{padding:14px}
 
+/* ── Planning : semaine par personne ── */
+.tm{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed;min-width:900px}
+.tm th{position:sticky;top:0;z-index:3;background:var(--surface);padding:8px 6px;text-align:center;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--line)}
+.tm th.tdy{color:var(--accent)} .tm th.who{width:170px;text-align:left;left:0;z-index:4}
+.tm tbody th.who{top:auto;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);font-weight:650;border-bottom:1px solid var(--line);z-index:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm tbody th.who .dot{margin-right:7px}
+.tm td{vertical-align:top;padding:4px;border-bottom:1px solid var(--line);border-left:1px solid var(--line)} .tm td.num{text-align:center;padding-top:10px}
+.tm .add{width:18px;height:18px;border-radius:50%;background:var(--surface3);color:var(--muted);font-weight:800;margin-left:4px}
+.tc{background:var(--surface2);border-left:4px solid;border-radius:6px;padding:3px 6px;margin-bottom:3px;cursor:pointer;font-size:11.5px}
+.tc:hover{background:var(--surface3)} .tc .s{font-size:10px;color:var(--muted)} .tc.nokc{outline:1px dashed var(--bad)}
 /* ── Planning : liste de jour (iPhone) ── */
 .dpills{display:flex;gap:6px;padding:10px 12px;overflow:auto;position:sticky;top:0;background:var(--bg);z-index:4}
 .dpill{flex:1;min-width:46px;padding:7px 4px;border-radius:12px;background:var(--surface);border:1px solid var(--line);text-align:center}
@@ -841,7 +851,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S_ = () => Store.S;
 const isMobile = () => window.matchMedia('(max-width:860px)').matches;
-const V = { view: 'week', date: PT.today(), site: '', pole: '', empId: '', menu: false, side: false };
+const V = { wkMode: 'auto', view: 'week', date: PT.today(), site: '', pole: '', empId: '', menu: false, side: false };
 const ACT = {};          // actions déclenchées par data-a="nom"
 const ST = {};           // états temporaires des fenêtres
 
@@ -1062,6 +1072,26 @@ function weekHtml() {
   const mon = PT.mondayOf(V.date), days = PT.rangeDays(mon, PT.addDays(mon, 6)), tod = PT.today();
   ST.blocks = {};
   const per = days.map(d => viewBlocks(d));
+  const crowd = Math.max(0, ...per.map(bl => Math.max(0, ...bl.map(b => bl.filter(x => PT.overlap(x.start, x.end, b.start, b.end)).length))));
+  const mode = V.wkMode === 'auto' ? (crowd > 4 ? 'team' : 'grid') : V.wkMode;
+  const bar = `<div class="row" style="padding:10px 14px 0"><div class="seg"><button class="${mode === 'grid' ? 'on' : ''}" data-a="wkMode" data-m="grid">Grille horaire</button><button class="${mode === 'team' ? 'on' : ''}" data-a="wkMode" data-m="team">Par personne</button></div>${crowd > 4 && V.wkMode === 'auto' ? '<span class="small muted">Beaucoup de monde en même temps : vue par personne affichée.</span>' : ''}</div>`;
+  if (mode === 'team') return bar + weekTeamHtml(days, per);
+  return bar + weekGridHtml(days, per);
+}
+ACT.wkMode = d => { V.wkMode = d.m; render(); };
+function weekTeamHtml(days, per) {
+  const tod = PT.today(), by = {};
+  per.forEach((bl, i) => bl.forEach(b => { (by[b.workerId] ||= Array.from({ length: 7 }, () => []))[i].push(b); }));
+  const ids = Object.keys(by).sort((a, b) => PT.norm(full(emp(a))).localeCompare(PT.norm(full(emp(b)))));
+  const showPlace = !V.site || !V.pole;
+  const head = days.map((d, i) => `<th class="${d === tod ? 'tdy' : ''}">${PT.DAYS3[i]} ${PT.pdate(d).getDate()} <button class="add" data-a="addSlot" data-d="${d}" aria-label="Ajouter">+</button></th>`).join('');
+  const rows = ids.map(id => { const e = emp(id), cols = by[id]; let tot = 0;
+    const tds = cols.map(c => `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s">${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
+    return `<tr><th class="who"><span class="dot" style="background:${e.color}"></span>${esc(full(e))}</th>${tds}<td class="num"><b>${PT.fmtH(tot)}</b></td></tr>`; }).join('');
+  return `<div class="pad"><table class="tm"><thead><tr><th class="who"></th>${head}<th>Total</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted" style="padding:20px">Aucun créneau cette semaine.</td></tr>'}</tbody></table></div>`;
+}
+function weekGridHtml(days, per) {
+  const mon = days[0], tod = PT.today();
   let lo = 8, hi = 20;
   per.flat().forEach(b => { lo = Math.min(lo, Math.floor(PT.t2m(b.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(b.end, true) / 60)); });
   const H = hi - lo, HP = 46, showPlace = !V.site || !V.pole;
