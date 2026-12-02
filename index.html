@@ -270,6 +270,11 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 @media (max-width:860px){ .logo{display:block!important} .top{gap:5px;padding:0 8px} .top .btn.icon{width:34px;min-width:34px;padding:0} .navlabel{flex:1 1 auto;min-width:0;font-size:13.5px;overflow:hidden;text-overflow:ellipsis} .top .chip{padding:0 6px} }
 @media (max-width:860px){ .dpills{overflow:hidden} .dpill{min-width:0} .dpill .c{font-size:11px;text-transform:lowercase}
  .daysel{overflow:hidden} .daysel .seg{display:flex;width:100%;min-width:0} .daysel .seg button{flex:1;min-width:0;padding:0 2px;font-size:11.5px;white-space:nowrap} }
+@media (max-width:860px){
+  .bottom{padding:0 4px var(--sb);min-height:0}
+  .bottom button{height:42px;padding:0;display:flex;align-items:center;justify-content:center}
+  .bottom button svg{display:block}
+}
 </style>
 </head>
 <body>
@@ -1082,12 +1087,20 @@ function render() {
   </aside>
   <main class="main" id="main">${mob ? `<div class="mfilt"><select data-a="filter" data-k="site" aria-label="Site">${siteOpts(V.site, true)}</select><select data-a="filter" data-k="pole" aria-label="Pôle">${poleOpts(V.pole, true)}</select></div>` : ''}${mainHtml()}</main>
   <nav class="bottom">
-    ${[['week', '▦', 'Planning'], ['month', '▤', 'Mois'], ['recap', '∑', 'Récap']].map(([v, i, l]) => `<button aria-label="${l}" class="${V.view === v || (v === 'week' && V.view === 'year') ? 'on' : ''}" data-a="view" data-v="${v}"><b>${i}</b></button>`).join('')}
-    <button data-a="openSim" aria-label="Simulation"><b>⚗</b></button><button data-a="toggleMenu" aria-label="Plus"><b>⋯</b></button>
+    ${[['week', 'Planning', NAVI.week], ['month', 'Mois', NAVI.month], ['recap', 'Récap', NAVI.recap]].map(([v, l, ic]) => `<button aria-label="${l}" class="${V.view === v || (v === 'week' && V.view === 'year') ? 'on' : ''}" data-a="view" data-v="${v}">${ic}</button>`).join('')}
+    <button data-a="openSim" aria-label="Simulation">${NAVI.sim}</button><button data-a="toggleMenu" aria-label="Plus">${NAVI.more}</button>
   </nav>`;
   const m = $('.main'); if (m) { m.scrollTop = sc; m.scrollLeft = scx; }
   if (V.view === 'week' && !mob && !sc) { const g = $('#wkgrid'); if (g && g.dataset.first) $('.main').scrollTop = +g.dataset.first; }
 }
+const navSvg = b => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${b}</svg>`;
+const NAVI = {
+  week: navSvg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/>'),
+  month: navSvg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>'),
+  recap: navSvg('<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>'),
+  sim: navSvg('<path d="M5 19L16 8M14 6l4 4M19 3v3M17.5 4.5h3M7 4v2M6 5h2"/>'),
+  more: navSvg('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>')
+};
 const ICON_USER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
 const ICON_VIEW = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
 function vmHtml() {
