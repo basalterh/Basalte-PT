@@ -1032,9 +1032,8 @@ function viewLabel() {
   if (V.view === 'year') return String(x.getFullYear());
   if (V.view === 'recap') return 'Récapitulatif';
   const [a, b] = viewRange(), pa = PT.pdate(a), pb = PT.pdate(b);
-  if (isMobile() && V.view === 'week' && (V.wkModeM || 'day') === 'day') return `${PT.DAYS3[PT.dow(V.date)].toLowerCase()} ${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 3).toLowerCase()}`;
   const m3 = d => PT.MONTHS[d.getMonth()].slice(0, 3).toLowerCase();
-  return isMobile() ? (pa.getMonth() === pb.getMonth() ? `${pa.getDate()}–${pb.getDate()} ${m3(pa)}` : `${pa.getDate()} ${m3(pa)} – ${pb.getDate()} ${m3(pb)}`)
+  return isMobile() ? `${pa.getDate()} ${m3(pa)} – ${pb.getDate()} ${m3(pb)}`
     : `${pa.getDate()} ${PT.MONTHS[pa.getMonth()]} – ${pb.getDate()} ${PT.MONTHS[pb.getMonth()]} ${pb.getFullYear()}`;
 }
 
