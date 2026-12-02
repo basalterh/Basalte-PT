@@ -137,6 +137,15 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .shopt{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
 .shopt label{flex:1 1 140px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);display:block}
 .shopt label>*{margin-top:4px;text-transform:none;letter-spacing:0;font-weight:400}
+/* ── Contrat / créneaux types ── */
+.hc{background:repeating-linear-gradient(135deg,rgba(134,150,168,.10) 0 6px,transparent 6px 12px)!important;color:var(--faint);text-align:center;vertical-align:middle!important;font-size:10px}
+.ln-hc{position:absolute;inset:3px 0;border-radius:7px;background:repeating-linear-gradient(135deg,rgba(134,150,168,.14) 0 6px,transparent 6px 12px);display:flex;align-items:center;padding-left:10px;font-size:11px;color:var(--faint)}
+.emp.off{opacity:.5}
+.dayck{display:flex;gap:6px;flex-wrap:wrap} .dayck label{cursor:pointer} .dayck input{position:absolute;opacity:0;pointer-events:none}
+.dayck span{display:inline-block;min-width:44px;text-align:center;padding:7px 6px;border-radius:9px;border:1px solid var(--line2);background:var(--bg);font-weight:600;font-size:12px}
+.dayck input:checked+span{background:var(--accent);color:#06201f;border-color:var(--accent)}
+.tplrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.tplrow .tn{flex:2 1 140px;min-width:0} .tplrow .tt{flex:1 1 100px;min-width:0}
 /* ── Planning : semaine par personne ── */
 .tm{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed;min-width:900px}
 .tm th{position:sticky;top:0;z-index:3;background:var(--surface);padding:8px 6px;text-align:center;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--line)}
@@ -291,7 +300,7 @@ const CYCLE_REF = '2024-01-01';
 
 /* ── 1.3 Etat vide ───────────────────────────────────────── */
 function emptyState() {
-  const s = { v: 2, settings: { defaultWeekMins: 2100, poleLabels: { ...POLE_LABELS } }, _rev: 0 };
+  const s = { v: 2, settings: { defaultWeekMins: 2100, poleLabels: { ...POLE_LABELS }, templates: {} }, _rev: 0 };
   COLLECTIONS.forEach(c => { s[c] = {}; });
   return s;
 }
@@ -347,6 +356,12 @@ const valueToCycle = v => {
   return p[0] === 'month' ? { type: 'month', mask: parseInt(p[1]) || 1 } : { type: 'every', every: parseInt(p[1]) || 1, offset: parseInt(p[2]) || 0 };
 };
 
+/* ── 1.5b Contrat (CDD) : hors des dates, la personne n'a aucun créneau ── */
+function inContract(S, empId, date) {
+  const e = S.employees[empId]; if (!e) return true;
+  return !(e.contractFrom && date < e.contractFrom) && !(e.contractTo && date > e.contractTo);
+}
+
 /* ── 1.6 Absences ────────────────────────────────────────── */
 function absenceOn(S, empId, date, site, pole) {
   return (idx(S).absByEmp[empId] || []).find(a =>
@@ -356,6 +371,7 @@ function absenceOn(S, empId, date, site, pole) {
 /* ── 1.7 Occurrences d'un employé pour un jour ───────────── */
 // Une occurrence = un créneau réel : {empId,site,pole,date,start,end,kind,cover,status,...}
 function occurrences(S, empId, date) {
+  if (!inContract(S, empId, date)) return [];
   const ix = idx(S), out = [], d = dow(date);
   (ix.shiftsByEmp[empId] || []).forEach(sh => {
     if (sh.day !== d) return;
@@ -458,8 +474,8 @@ function candidatesFor(S, slot, excludeIds = []) {
     const conflicts = conflictsFor(S, e.id, slot.date, slot.start, slot.end);
     const wk = hours(S, e.id, week, addDays(week, 6)).total;
     const after = wk + dur(slot.start, slot.end);
-    return { empId: e.id, member, conflicts, weekMins: wk, afterMins: after, over: Math.max(0, after - thresholdMins(S, e)) };
-  }).sort((a, b) => (a.conflicts.length - b.conflicts.length) || (b.member - a.member) || (a.afterMins - b.afterMins));
+    return { empId: e.id, member, conflicts, weekMins: wk, afterMins: after, over: Math.max(0, after - thresholdMins(S, e)), out: !inContract(S, e.id, slot.date) };
+  }).sort((a, b) => (a.out - b.out) || (a.conflicts.length - b.conflicts.length) || (b.member - a.member) || (a.afterMins - b.afterMins));
 }
 
 /* ── 1.11 Mutations (chaque modification passe par tx) ───── */
@@ -540,6 +556,7 @@ function simulate(S, steps, opts = {}) {
         const conf = conflictsFor(sim, st.coverId, date, o.start, o.end);
         setCover(tx, sim, o, st.coverId, false);
         if (conf.length) notes.push({ step: i, kind: 'conflict', date, owner: st.ownerId, cover: st.coverId, slot: o, conflicts: conf });
+        if (!inContract(sim, st.coverId, date)) notes.push({ step: i, kind: 'contract', date, owner: st.ownerId, cover: st.coverId, slot: o, conflicts: [] });
       });
     });
   });
@@ -710,7 +727,7 @@ function oldWindow(e) {
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
   SITES, POLES, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
-  emptyState, idx, matchesCycle, absenceOn, occurrences, dayBlocks, commitments, conflictsFor, hours, weekHours, thresholdMins,
+  emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
 })();
@@ -753,6 +770,7 @@ const Store = (() => {
     Object.values(n.weekends).forEach(w => { w.rotation = w.rotation ? Object.values(w.rotation) : []; });
     n.settings = { ...n.settings, ...(j.settings || {}) };
     n.settings.poleLabels = { ...PT.POLE_LABELS, ...(n.settings.poleLabels || {}) };
+    n.settings.templates = n.settings.templates || {};
     n._rev = (S._rev || 0) + 1;
     S = n;
   }
@@ -904,6 +922,9 @@ function visibleEmps() {
   return sortedEmps().filter(e => e.active !== false && (!V.site && !V.pole ||
     (e.memberships || []).some(m => (!V.site || m.site === V.site) && (!V.pole || m.pole === V.pole))));
 }
+// Personnes dont le contrat commence ou se termine dans les jours affichés (une partie des jours est hors contrat)
+const edgeEmps = days => visibleEmps().filter(e => (e.contractFrom || e.contractTo) && days.some(d => !PT.inContract(S_(), e.id, d)) && days.some(d => PT.inContract(S_(), e.id, d)));
+const fmtShort = d => { const x = PT.pdate(d); return `${PT.pad(x.getDate())}/${PT.pad(x.getMonth() + 1)}`; };
 function toast(msg, ms = 2600) {
   $$('.toast').forEach(t => t.remove());
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
@@ -1016,9 +1037,10 @@ function render() {
     </div>
     <div class="side-list">${visibleEmps().map(e => {
       const wk = PT.weekHours(S_(), e.id, V.date);
-      return `<div class="emp${V.empId === e.id ? ' on' : ''}" data-a="focusEmp" data-id="${e.id}">
+      const off = !PT.inContract(S_(), e.id, V.date), cdd = e.contractFrom || e.contractTo;
+      return `<div class="emp${V.empId === e.id ? ' on' : ''}${off ? ' off' : ''}" data-a="focusEmp" data-id="${e.id}">
         <div class="avatar" style="background:${e.color};color:#08111f">${esc(initials(e))}</div>
-        <div class="grow"><div class="nm ellip">${esc(full(e))}</div><div class="sub ellip">${esc((e.memberships || []).map(m => m.poste || placeLabel(m.site, m.pole)).join(' · '))}</div></div>
+        <div class="grow"><div class="nm ellip">${esc(full(e))}</div><div class="sub ellip">${esc((e.memberships || []).map(m => m.poste || placeLabel(m.site, m.pole)).join(' · '))}${cdd ? esc(` · CDD ${e.contractFrom ? fmtShort(e.contractFrom) : '…'}→${e.contractTo ? fmtShort(e.contractTo) : '…'}`) : ''}</div></div>
         <div class="tiny muted">${PT.fmtH(wk.total)}</div>
         <button class="btn ghost sm icon" data-a="editEmp" data-id="${e.id}" aria-label="Modifier la fiche">✎</button></div>`;
     }).join('') || '<div class="pad muted small">Aucune fiche. Crée la première avec le bouton ci-dessus.</div>'}</div>
@@ -1123,11 +1145,12 @@ function weekLineHtml(days, per) {
     bl.forEach(b => (by[b.workerId] ||= []).push(b));
     const ids = Object.keys(by).sort((p, q) => PT.norm(full(emp(p))).localeCompare(PT.norm(full(emp(q)))));
     const grid = Array.from({ length: H }, (_, i) => `<i style="left:${i / H * 100}%"></i>`).join('');
+    const offs = edgeEmps(days).filter(e => !PT.inContract(S_(), e.id, d) && !by[e.id]);
     return `<div class="ln-day${d === tod ? ' tdy' : ''}"><span>${fmtDateLong(d)}</span><button class="btn sm" data-a="addSlot" data-d="${d}">+ Créneau</button></div>` +
       (ids.map(id => { const e = emp(id), tot = by[id].reduce((s, b) => s + b.o.mins, 0);
         return `<div class="ln-r"><div class="ln-n"><span class="dot" style="background:${e.color}"></span><span class="ellip">${esc(full(e))}</span><span class="tiny muted">${PT.fmtH(tot)}</span></div>
           <div class="ln-t" style="min-width:${H * 54}px">${grid}${by[id].map(b => { const l = (PT.t2m(b.start) - lo * 60) / W * 100, w = (PT.t2m(b.end, true) - PT.t2m(b.start)) / W * 100;
-            return `<div class="ln-b${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="left:${l}%;width:calc(${w}% - 2px);background:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}<span>${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</span>${['ok', 'nok', 'exchange'].includes(b.status) ? `<i class="st ${b.status}"></i>` : ''}</div>`; }).join('')}</div></div>`; }).join('') || '<div class="muted small" style="padding:10px 14px">Aucun créneau ce jour-là.</div>');
+            return `<div class="ln-b${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="left:${l}%;width:calc(${w}% - 2px);background:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}<span>${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</span>${['ok', 'nok', 'exchange'].includes(b.status) ? `<i class="st ${b.status}"></i>` : ''}</div>`; }).join('')}</div></div>`; }).join('') + offs.map(e => `<div class="ln-r"><div class="ln-n"><span class="dot" style="background:${e.color}"></span><span class="ellip">${esc(full(e))}</span></div><div class="ln-t" style="min-width:${H * 54}px"><div class="ln-hc">Hors contrat</div></div></div>`).join('') || (offs.length ? '' : '<div class="muted small" style="padding:10px 14px">Aucun créneau ce jour-là.</div>'));
   }).join('');
   return `<div class="ln">${hdr}${sections}</div>`;
 }
@@ -1135,11 +1158,12 @@ ACT.wkMode = d => { V.wkMode = d.m; render(); };
 function weekTeamHtml(days, per) {
   const tod = PT.today(), by = {};
   per.forEach((bl, i) => bl.forEach(b => { (by[b.workerId] ||= Array.from({ length: 7 }, () => []))[i].push(b); }));
+  edgeEmps(days).forEach(e => { if (!by[e.id]) by[e.id] = Array.from({ length: 7 }, () => []); });
   const ids = Object.keys(by).sort((a, b) => PT.norm(full(emp(a))).localeCompare(PT.norm(full(emp(b)))));
   const showPlace = !V.site || !V.pole;
   const head = days.map((d, i) => `<th class="${d === tod ? 'tdy' : ''}">${PT.DAYS3[i]} ${PT.pdate(d).getDate()} <button class="add" data-a="addSlot" data-d="${d}" aria-label="Ajouter">+</button></th>`).join('');
   const rows = ids.map(id => { const e = emp(id), cols = by[id]; let tot = 0;
-    const tds = cols.map(c => `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s">${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
+    const tds = cols.map((c, di) => !PT.inContract(S_(), id, days[di]) ? '<td class="hc">hors contrat</td>' : `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s">${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
     return `<tr><th class="who"><span class="dot" style="background:${e.color}"></span>${esc(full(e))}</th>${tds}<td class="num"><b>${PT.fmtH(tot)}</b></td></tr>`; }).join('');
   return `<div class="pad"><table class="tm"><thead><tr><th class="who"></th>${head}<th>Total</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted" style="padding:20px">Aucun créneau cette semaine.</td></tr>'}</tbody></table></div>`;
 }
@@ -1257,10 +1281,10 @@ ACT.slotPick = d => {
   setModal(el, {
     title: `${exch ? 'Échange' : 'Remplacement'} · ${fmtDate(o.date)} ${o.start}–${o.end}`,
     body: `<p class="small muted" style="margin-bottom:10px">${exch ? 'Échange : la personne prend ce créneau, et en rendra un en retour (aucune heure sup. générée).' : 'Remplacement : la personne prend le créneau (heures sup. si elle dépasse son seuil).'} Les personnes déjà prises sur ce créneau sont signalées.</p>
-      ${c.map(x => { const e = emp(x.empId); return `<div class="pick${x.conflicts.length ? ' cf' : ''}" data-a="slotSetCover" data-id="${x.empId}" data-x="${exch ? 1 : 0}">
+      ${c.map(x => { const e = emp(x.empId); return `<div class="pick${x.conflicts.length || x.out ? ' cf' : ''}" data-a="slotSetCover" data-id="${x.empId}" data-x="${exch ? 1 : 0}">
         <div class="avatar" style="background:${e.color};color:#08111f">${esc(initials(e))}</div>
         <div class="grow"><b>${esc(full(e))}</b> ${x.member ? `<span class="chip">${esc(o.site)} ${esc(poleLabel(o.pole))}</span>` : ''}
-          <div class="small ${x.conflicts.length ? 'neg' : 'muted'}">${x.conflicts.length ? '⚠ déjà : ' + x.conflicts.map(k => `${placeLabel(k.site, k.pole)} ${k.start}–${k.end}`).join(', ') : `Semaine : ${PT.fmtH(x.weekMins)} → ${PT.fmtH(x.afterMins)}`}</div></div>
+          <div class="small ${x.conflicts.length || x.out ? 'neg' : 'muted'}">${x.out ? 'Hors contrat ce jour-là' : x.conflicts.length ? '⚠ déjà : ' + x.conflicts.map(k => `${placeLabel(k.site, k.pole)} ${k.start}–${k.end}`).join(', ') : `Semaine : ${PT.fmtH(x.weekMins)} → ${PT.fmtH(x.afterMins)}`}</div></div>
         ${x.over ? `<span class="chip warn">+${PT.fmtH(x.over)} sup.</span>` : ''}</div>`; }).join('') || '<div class="muted">Aucune autre personne.</div>'}`,
     foot: '<button class="btn" data-a="slotBack">Retour</button>'
   });
@@ -1354,21 +1378,23 @@ ACT.addSlotSave = async () => {
 /* ── Fiche employé ── */
 ACT.newEmp = () => {
   const used = new Set(Object.values(S_().employees).map(e => e.color));
-  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', memberships: [{ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
+  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractFrom: '', contractTo: '', memberships: [{ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
 };
 ACT.editEmp = (d, t, ev) => {
   ev && ev.stopPropagation();
   const S = S_(), e = S.employees[d.id]; if (!e) return;
-  openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '',
+  openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '', contractFrom: e.contractFrom || '', contractTo: e.contractTo || '',
     memberships: (e.memberships || []).map(m => ({ ...m })),
     shifts: Object.values(S.shifts).filter(s => s.empId === e.id).sort((a, b) => a.day - b.day || PT.t2m(a.start) - PT.t2m(b.start)).map(s => ({ ...s, cycle: PT.cycleToValue(s.cycle) })),
     absences: Object.values(S.absences).filter(a => a.empId === e.id).map(a => ({ ...a })) });
 };
 function openEmp(draft) { ST.emp = draft; ST.empEl = openModal({ title: '', body: '', cls: 'lg' }); empRender(); }
 function empSync() {
-  const el = ST.empEl, D = ST.emp; if (!el || !$('#ef_nom', el)) return;
-  D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.active = $('#ef_act', el).checked;
-  $$('[data-ms]', el).forEach(r => { const i = +r.dataset.ms; D.memberships[i] = { site: $('.ms-s', r).value, pole: $('.ms-p', r).value, poste: $('.ms-t', r).value }; });
+  const el = ST.empEl, D = ST.emp; if (!el) return;
+  if ($('#ef_nom', el)) {   // onglet Identité affiché
+    D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.contractFrom = $('#ef_cf', el).value; D.contractTo = $('#ef_ct', el).value; D.active = $('#ef_act', el).checked;
+    $$('[data-ms]', el).forEach(r => { const i = +r.dataset.ms; D.memberships[i] = { site: $('.ms-s', r).value, pole: $('.ms-p', r).value, poste: $('.ms-t', r).value }; });
+  }
   $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.day = +$('.sh-d', r).value;
     s.start = $('.sh-a', r).value; s.end = $('.sh-b', r).value; s.cycle = $('.sh-c', r).value; s.from = $('.sh-f', r).value || null; s.to = $('.sh-t', r).value || null; });
   $$('[data-ab]', el).forEach(r => { const a = D.absences[+r.dataset.ab]; a.from = $('.ab-f', r).value; a.to = $('.ab-t', r).value;
@@ -1384,6 +1410,8 @@ function empRender() {
     <div class="fg"><label class="f">Couleur</label><div class="pal">${PT.PALETTE.map(c => `<i style="background:${c}" class="${c === D.color ? 'on' : ''}" data-a="empColor" data-c="${c}"></i>`).join('')}</div></div>
     <div class="row"><div class="grow fg"><label class="f">Heures par semaine (contrat)</label><input id="ef_h" type="number" step="0.5" min="0" placeholder="Réglage général : ${PT.fmtH(S_().settings.defaultWeekMins)}" value="${esc(D.contractH)}"></div>
       <label class="row" style="margin-top:8px"><input type="checkbox" id="ef_act" ${D.active ? 'checked' : ''}> Actif·ve</label></div>
+    <div class="fg"><label class="f">Contrat (CDD) — facultatif</label><div class="row"><div class="grow"><input type="date" id="ef_cf" value="${esc(D.contractFrom)}" aria-label="Début de contrat"></div><span class="muted">→</span><div class="grow"><input type="date" id="ef_ct" value="${esc(D.contractTo)}" aria-label="Fin de contrat"></div></div>
+      <div class="small muted" style="margin-top:4px">En dehors de ces dates, la personne apparaît grisée dans le planning et ne compte aucune heure. Laisse vide pour un CDI.</div></div>
     <div class="fg"><label class="f">Postes (site · pôle)</label>${D.memberships.map((m, i) => `<div class="gr" data-ms="${i}" style="--cols:1.3fr 1.3fr 1.2fr 28px">
       <select class="ms-s">${siteOpts(m.site)}</select><select class="ms-p">${poleOpts(m.pole)}</select><input class="ms-t" placeholder="Poste (ex. Serveur)" value="${esc(m.poste)}"><button class="x" data-a="empRmMs" data-i="${i}">✕</button></div>`).join('')}
       <button class="btn sm" data-a="empAddMs">+ Ajouter un poste</button></div>`;
@@ -1391,10 +1419,18 @@ function empRender() {
     const avg = x => { const m = PT.dur(x.start, x.end), c = PT.valueToCycle(x.cycle); return c.type === 'every' ? m / (c.every || 1) : m * [1, 2, 3, 4].filter(i => (c.mask || 1) & (1 << (i - 1))).length / 4.33; };
     const dayTot = d => D.shifts.filter(x => x.day === d).reduce((t, x) => t + avg(x), 0), grand = D.shifts.reduce((t, x) => t + avg(x), 0);
     const placeOpt = (sel) => PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
-    body = `<div class="shsum"><div><b>${PT.fmtH(Math.round(grand))}</b><span>/ sem.</span></div>${PT.DAYS3.map((n, d) => `<div class="${dayTot(d) ? 'on' : ''}"><b>${dayTot(d) ? PT.fmtH(Math.round(dayTot(d))) : '–'}</b><span>${n}</span></div>`).join('')}</div>
+    const tpls = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.name).localeCompare(b.site + b.pole + b.name));
+    const mine = D.memberships.map(m => `${m.site}|${m.pole}`);
+    const tplOpts = tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`))).map(t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end}</option>`).join('');
+    const tplBox = `<div class="card tplbox" style="margin-bottom:12px"><b>Ajouter depuis un créneau type</b>${tpls.length ? `
+      <select id="tp_t" style="margin:8px 0">${tplOpts}</select>
+      <div class="dayck">${PT.DAYS3.map((n, k) => `<label><input type="checkbox" class="tp-d" value="${k}"><span>${n}</span></label>`).join('')}</div>
+      <div class="row wrap" style="margin-top:8px"><select id="tp_c" style="flex:1;min-width:160px">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}">${c.l}</option>`).join('')}</select><button class="btn pri" data-a="empApplyTpl">Ajouter</button></div>`
+      : '<div class="small muted" style="margin-top:6px">Aucun créneau type défini. Crée-les une fois dans ⋯ › Réglages › Créneaux types, puis attribue-les ici en quelques clics.</div>'}</div>`;
+    body = tplBox + `<div class="shsum"><div><b>${PT.fmtH(Math.round(grand))}</b><span>/ sem.</span></div>${PT.DAYS3.map((n, d) => `<div class="${dayTot(d) ? 'on' : ''}"><b>${dayTot(d) ? PT.fmtH(Math.round(dayTot(d))) : '–'}</b><span>${n}</span></div>`).join('')}</div>
     ${PT.DAYS.map((name, d) => { const list = D.shifts.map((x, i) => [x, i]).filter(([x]) => x.day === d).sort((p, q) => PT.t2m(p[0].start) - PT.t2m(q[0].start));
       return `<div class="shday"><div class="shd-h"><b>${name}</b><span class="muted small">${list.length ? PT.fmtH(Math.round(dayTot(d))) : 'repos'}</span><span class="grow"></span><button class="btn ghost sm" data-a="empAddSh" data-d="${d}">+ Ajouter</button></div>
-      ${list.map(([x, i]) => `<div class="shrow" data-sh="${i}"><div class="shmain">
+      ${list.map(([x, i]) => `<div class="shrow" data-sh="${i}">${x.tpl ? `<div class="tiny muted" style="margin-bottom:5px">Créneau type : ${esc(x.tpl)}</div>` : ''}<div class="shmain">
         <select class="sh-pl">${placeOpt(`${x.site}|${x.pole}`)}</select>
         <span class="shtime"><select class="sh-a">${timeOpts(x.start)}</select><i>→</i><select class="sh-b">${timeOpts(x.end)}</select></span>
         <select class="sh-c">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}"${c.v === x.cycle ? ' selected' : ''}>${c.l}</option>`).join('')}</select>
@@ -1415,6 +1451,15 @@ ACT.empTab = d => { empSync(); ST.empTab = d.t; empRender(); };
 ACT.empColor = d => { empSync(); ST.emp.color = d.c; empRender(); };
 ACT.empAddMs = () => { empSync(); ST.emp.memberships.push({ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }); empRender(); };
 ACT.empRmMs = d => { empSync(); ST.emp.memberships.splice(+d.i, 1); empRender(); };
+ACT.empApplyTpl = () => {
+  empSync(); const el = ST.empEl, t = (S_().settings.templates || {})[$('#tp_t', el).value], days = $$('.tp-d:checked', el).map(c => +c.value), cyc = $('#tp_c', el).value;
+  if (!t) return toast('Choisis un créneau type');
+  if (!days.length) return toast('Coche au moins un jour');
+  ST.tplSel = t.id;
+  days.forEach(d => ST.emp.shifts.push({ id: null, site: t.site, pole: t.pole, day: d, start: t.start, end: t.end, cycle: cyc, from: null, to: null, tpl: t.name }));
+  if (!ST.emp.memberships.some(m => m.site === t.site && m.pole === t.pole)) ST.emp.memberships.push({ site: t.site, pole: t.pole, poste: '' });
+  empRender(); toast(`${days.length} créneau(x) ajouté(s) — pense à enregistrer`);
+};
 ACT.empShOpt = d => { empSync(); const x = ST.emp.shifts[+d.i]; x._open = !x._open; empRender(); };
 ACT.empShDay = () => { empSync(); empRender(); };
 ACT.empAddSh = d => { empSync(); const m = ST.emp.memberships[0] || { site: 'BE1', pole: 'ACCUEIL' }; ST.emp.shifts.push({ id: null, site: m.site, pole: m.pole, day: +(d.d || 0), start: '09:00', end: '17:00', cycle: 'every|1|0', from: null, to: null }); empRender(); };
@@ -1426,14 +1471,15 @@ ACT.empSave = () => {
   if (!D.nom.trim() && !D.prenom.trim()) return toast('Renseigne au moins un nom ou un prénom');
   if (!D.memberships.length) return toast('Ajoute au moins un poste (site · pôle)');
   for (const s of D.shifts) if (PT.t2m(s.end, true) <= PT.t2m(s.start)) return toast('Un créneau a une fin avant son début');
+  if (D.contractFrom && D.contractTo && D.contractTo < D.contractFrom) return toast('La fin de contrat est avant le début');
   const id = D.id || PT.uid('p');
   Store.run((tx) => {
     tx.put('employees', id, { nom: D.nom.trim(), prenom: D.prenom.trim(), color: D.color, active: D.active, memberships: D.memberships.map(m => ({ ...m })),
-      contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null });
+      contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null, contractFrom: D.contractFrom || null, contractTo: D.contractTo || null });
     const keepS = new Set(D.shifts.filter(s => s.id).map(s => s.id));
     Object.values(S.shifts).filter(s => s.empId === id && !keepS.has(s.id)).forEach(s => removeShift(tx, S, s));
     D.shifts.forEach(s => {
-      const cur = s.id && S.shifts[s.id], row = { empId: id, site: s.site, pole: s.pole, day: s.day, start: s.start, end: s.end, cycle: PT.valueToCycle(s.cycle), from: s.from || null, to: s.to || null };
+      const cur = s.id && S.shifts[s.id], row = { empId: id, site: s.site, pole: s.pole, day: s.day, start: s.start, end: s.end, cycle: PT.valueToCycle(s.cycle), from: s.from || null, to: s.to || null, tpl: s.tpl || null };
       if (cur && (cur.start !== row.start || cur.end !== row.end || cur.day !== row.day || cur.site !== row.site || cur.pole !== row.pole)) removeShift(tx, S, cur), tx.put('shifts', PT.uid('s'), row);
       else tx.put('shifts', s.id || PT.uid('s'), row);
     });
@@ -1655,7 +1701,9 @@ function simResultHtml() {
   const tbl = `<div style="overflow:auto"><table class="tbl"><thead><tr><th>Personne</th>${r.weeks.map(w => `<th class="num">${fmtDate(w)}</th>`).join('')}<th class="num">Sup. totales</th></tr></thead><tbody>
     ${r.table.map(t => `<tr><td><b>${esc(nm(t.empId))}</b><div class="tiny muted">seuil ${PT.fmtH(t.weeks[0] ? t.weeks[0].seuil : 0)}/sem.</div></td>${t.weeks.map(w => `<td class="num ${w.over ? 'over' : ''}">${w.before !== w.after ? `<span class="faint">${PT.fmtH(w.before)} →</span> ` : ''}<b>${PT.fmtH(w.after)}</b>${w.over ? `<div class="tiny">+${PT.fmtH(w.over)}</div>` : ''}</td>`).join('')}
       <td class="num ${overTot(t) ? 'over' : ''}">${overTot(t) ? '+' + PT.fmtH(overTot(t)) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
-  const notes = r.notes.length ? `<div class="warn-box"><b>⚠ ${r.notes.length} conflit(s)</b> : ${r.notes.slice(0, 8).map(n => `${esc(short(emp(n.cover) || r.state.employees[n.cover]))} déjà pris·e le ${fmtDate(n.date)} (${n.conflicts.map(c => placeLabel(c.site, c.pole) + ' ' + c.start + '–' + c.end).join(', ')}) pour ${n.slot.start}–${n.slot.end}`).join('<br>')}${r.notes.length > 8 ? '<br>…' : ''}</div>` : '<div class="info-box">✓ Aucun conflit d\'horaire.</div>';
+  const cn = r.notes.filter(n => n.kind === 'conflict'), kn = r.notes.filter(n => n.kind === 'contract');
+  const contractWarn = kn.length ? `<div class="warn-box">⚠ ${kn.length} créneau(x) confiés à quelqu'un <b>hors contrat</b> ce jour-là (${[...new Set(kn.map(n => fmtDate(n.date)))].slice(0, 6).join(', ')}).</div>` : '';
+  const notes = contractWarn + (cn.length ? `<div class="warn-box"><b>⚠ ${cn.length} conflit(s)</b> : ${cn.slice(0, 8).map(n => `${esc(short(emp(n.cover) || r.state.employees[n.cover]))} déjà pris·e le ${fmtDate(n.date)} (${n.conflicts.map(c => placeLabel(c.site, c.pole) + ' ' + c.start + '–' + c.end).join(', ')}) pour ${n.slot.start}–${n.slot.end}`).join('<br>')}${cn.length > 8 ? '<br>…' : ''}</div>` : '<div class="info-box">✓ Aucun conflit d\'horaire.</div>');
   let extra = '';
   if (kind === 'single') {
     const wr = r.weeklyForReplacement;
@@ -1699,16 +1747,39 @@ ACT.openHistory = async () => {
 
 /* ── Réglages ── */
 ACT.openSettings = () => {
-  V.menu = false; render(); const s = S_().settings;
-  ST.setEl = openModal({ title: 'Réglages', body: `
-    <div class="fg"><label class="f">Seuil d'heures par semaine (si la fiche n'en précise pas)</label><input id="se_h" type="number" step="0.5" min="1" value="${s.defaultWeekMins / 60}"><div class="small muted" style="margin-top:4px">Sert au calcul des heures supplémentaires et des alertes. À vérifier avec ta convention collective / ton comptable.</div></div>
-    <label class="f">Noms des pôles</label>${PT.POLES.map(p => `<div class="row" style="margin-bottom:6px"><span class="small muted" style="width:110px">${p}</span><input data-pl="${p}" value="${esc(poleLabel(p))}"></div>`).join('')}`,
-    foot: '<button class="btn pri" data-a="saveSettings">Enregistrer</button>' });
+  V.menu = false; render();
+  ST.tplDraft = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.start).localeCompare(b.site + b.pole + b.start)).map(t => ({ ...t }));
+  ST.setEl = openModal({ title: 'Réglages', cls: 'lg', body: '', foot: '<button class="btn pri" data-a="saveSettings">Enregistrer</button>' });
+  settingsRender();
 };
+function settingsSync() {
+  const el = ST.setEl; if (!el || !$('#se_h', el)) return;
+  ST.setH = $('#se_h', el).value; ST.setPl = {}; $$('[data-pl]', el).forEach(i => { ST.setPl[i.dataset.pl] = i.value; });
+  $$('[data-tp]', el).forEach(r => { const t = ST.tplDraft[+r.dataset.tp]; const pl = $('.tp-p', r).value.split('|'); t.site = pl[0]; t.pole = pl[1]; t.name = $('.tp-n', r).value; t.start = $('.tp-a', r).value; t.end = $('.tp-b', r).value; });
+}
+function settingsRender() {
+  const s = S_().settings, el = ST.setEl, H = ST.setH !== undefined ? ST.setH : s.defaultWeekMins / 60, PL = ST.setPl || {};
+  const placeOpt = sel => PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  setModal(el, { body: `
+    <h4 style="margin-bottom:8px">Créneaux types</h4>
+    <p class="small muted" style="margin-bottom:10px">Les horaires qui reviennent chaque semaine, par salle et par pôle (ex. « Service soir » 18:00–22:30). Ensuite, dans la fiche d'une personne, tu choisis un créneau type et les jours : plus besoin de ressaisir les horaires. Modifier un créneau type ne change <b>pas</b> les créneaux déjà attribués.</p>
+    ${ST.tplDraft.map((t, i) => `<div class="tplrow" data-tp="${i}"><select class="tp-p" style="flex:2 1 150px;min-width:0">${placeOpt(`${t.site}|${t.pole}`)}</select><input class="tp-n tn" placeholder="Nom (ex. Service soir)" value="${esc(t.name)}">
+      <span class="shtime" style="flex:1 1 170px"><select class="tp-a">${timeOpts(t.start)}</select><i>→</i><select class="tp-b">${timeOpts(t.end)}</select></span><button class="x" data-a="tplRm" data-i="${i}" title="Supprimer">✕</button></div>`).join('') || '<div class="small muted" style="margin-bottom:8px">Aucun créneau type pour l\'instant.</div>'}
+    <button class="btn sm" data-a="tplAdd">+ Ajouter un créneau type</button>
+    <h4 style="margin:22px 0 8px">Général</h4>
+    <div class="fg"><label class="f">Seuil d'heures par semaine (si la fiche n'en précise pas)</label><input id="se_h" type="number" step="0.5" min="1" value="${esc(H)}"><div class="small muted" style="margin-top:4px">Sert au calcul des heures supplémentaires et des alertes. À vérifier avec ta convention collective / ton comptable.</div></div>
+    <label class="f">Noms des pôles</label>${PT.POLES.map(p => `<div class="row" style="margin-bottom:6px"><span class="small muted" style="width:110px">${p}</span><input data-pl="${p}" value="${esc(PL[p] !== undefined ? PL[p] : poleLabel(p))}"></div>`).join('')}` });
+}
+ACT.tplAdd = () => { settingsSync(); const l = ST.tplDraft[ST.tplDraft.length - 1] || { site: V.site || 'BE1', pole: V.pole || 'ACCUEIL' }; ST.tplDraft.push({ id: PT.uid('m'), site: l.site, pole: l.pole, name: '', start: '09:00', end: '17:00' }); settingsRender(); };
+ACT.tplRm = d => { settingsSync(); ST.tplDraft.splice(+d.i, 1); settingsRender(); };
 ACT.saveSettings = () => {
-  const el = ST.setEl, h = +$('#se_h', el).value, pl = {}; $$('[data-pl]', el).forEach(i => { pl[i.dataset.pl] = i.value.trim() || PT.POLE_LABELS[i.dataset.pl]; });
+  settingsSync(); const el = ST.setEl, h = +ST.setH, pl = {};
+  Object.entries(ST.setPl || {}).forEach(([k, v]) => { pl[k] = String(v).trim() || PT.POLE_LABELS[k]; });
   if (!(h > 0)) return toast('Seuil invalide');
-  Store.setSettings({ defaultWeekMins: Math.round(h * 60), poleLabels: pl }); el.remove(); render();
+  for (const t of ST.tplDraft) { if (!t.name.trim()) return toast('Donne un nom à chaque créneau type'); if (PT.t2m(t.end, true) <= PT.t2m(t.start)) return toast(`« ${t.name} » : la fin est avant le début`); }
+  const templates = {}; ST.tplDraft.forEach(t => { templates[t.id] = { id: t.id, site: t.site, pole: t.pole, name: t.name.trim(), start: t.start, end: t.end }; });
+  Store.setSettings({ defaultWeekMins: Math.round(h * 60), poleLabels: pl, templates }, 'Réglages modifiés (créneaux types, seuil, noms des pôles)');
+  ST.setH = undefined; ST.setPl = undefined; el.remove(); render();
 };
 
 /* ── Sauvegarde / restauration ── */
