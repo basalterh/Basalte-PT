@@ -257,6 +257,16 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 
 .chip.ok{background:rgba(22,163,74,.18);color:#4ade80}
 @media (max-width:860px){.dpill .c{font-size:8.5px;white-space:nowrap}.slot{padding:9px}.slot .who{font-size:14px}.slot .small{font-size:12px}}
+
+.mfilt{display:none}
+@media (max-width:860px){
+  .mfilt{display:flex;gap:8px;padding:8px 12px 0} .mfilt select{flex:1;height:34px;font-size:14px;padding:0 10px;border-radius:10px}
+  .bottom{padding:3px 6px calc(3px + var(--sb))} .bottom button{padding:6px 0} .bottom button b{font-size:21px}
+  .logo{font-size:15px} .top .btn.icon{width:38px;padding:0}
+  .menu.vm{min-width:180px} .menu.vm button.on{color:var(--accent)} .menu.vm button span{width:14px}
+}
+@media (max-width:860px){ .logo{display:none} .navlabel{flex:1;text-align:left;min-width:0;overflow:visible;white-space:nowrap;text-overflow:clip} .top .spacer{display:none} }
+@media (max-width:860px){.mfilt+.mbar,.mfilt+.dpills{margin-top:6px}}
 </style>
 </head>
 <body>
@@ -1019,7 +1029,9 @@ function viewLabel() {
   if (V.view === 'year') return String(x.getFullYear());
   if (V.view === 'recap') return 'Récapitulatif';
   const [a, b] = viewRange(), pa = PT.pdate(a), pb = PT.pdate(b);
-  return isMobile() ? `${pa.getDate()} ${PT.MONTHS[pa.getMonth()].slice(0, 3).toLowerCase()}. – ${pb.getDate()} ${PT.MONTHS[pb.getMonth()].slice(0, 3).toLowerCase()}.`
+  if (isMobile() && V.view === 'week' && (V.wkModeM || 'day') === 'day') return `${PT.DAYS3[PT.dow(V.date)].toLowerCase()} ${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 3).toLowerCase()}`;
+  const m3 = d => PT.MONTHS[d.getMonth()].slice(0, 3).toLowerCase();
+  return isMobile() ? (pa.getMonth() === pb.getMonth() ? `${pa.getDate()}–${pb.getDate()} ${m3(pa)}` : `${pa.getDate()} ${m3(pa)} – ${pb.getDate()} ${m3(pb)}`)
     : `${pa.getDate()} ${PT.MONTHS[pa.getMonth()]} – ${pb.getDate()} ${PT.MONTHS[pb.getMonth()]} ${pb.getFullYear()}`;
 }
 
@@ -1034,7 +1046,7 @@ function render() {
   const last = Store.last;
   root.innerHTML = `
   <header class="top">
-    <button class="btn ghost icon hide-d" data-a="toggleSide" aria-label="Équipe" style="display:${mob ? 'inline-flex' : 'none'}">☰</button>
+    <button class="btn ghost icon hide-d" data-a="toggleSide" aria-label="Fiches employés" style="display:${mob ? 'inline-flex' : 'none'}">${ICON_USER}</button>
     <div class="logo"><span>Basalte </span><b>PT</b></div>
     ${V.view === 'recap' ? '' : `<div class="row"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button>
       <button class="btn hide-m" data-a="nav" data-n="0">Aujourd'hui</button><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>`}
@@ -1043,8 +1055,9 @@ function render() {
     <div class="spacer"></div>
     ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}<span class="hide-m"> conflit${conf.length > 1 ? 's' : ''}</span></button>` : ''}
     <button class="btn hide-m" data-a="openSim">Simulation</button>
+    ${mob && V.view === 'week' ? `<button class="btn icon" data-a="toggleVm" aria-label="Affichage">${ICON_VIEW}</button>` : ''}
     <button class="btn icon" data-a="toggleMenu" aria-label="Menu">⋯</button>
-    ${V.menu ? menuHtml() : ''}
+    ${V.menu ? menuHtml() : ''}${V.vm && mob ? vmHtml() : ''}
   </header>
   <aside class="side${V.side ? ' open' : ''}">
     <div class="side-h">
@@ -1065,14 +1078,21 @@ function render() {
     <div class="side-f">${V.empId ? '<button class="btn sm" data-a="focusEmp" data-id="">Voir tout le monde</button>' : 'Semaine du ' + fmtDate(PT.mondayOf(V.date))}
       <div style="margin-top:6px">${Store.mode === 'online' ? '● En ligne · ' + esc(Store.user) : '○ Local (hors-ligne)'}${last ? `<br>Dernière modif. : ${esc(new Date(last.t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))} par ${esc(last.user)}` : ''}</div></div>
   </aside>
-  <main class="main" id="main">${mainHtml()}</main>
+  <main class="main" id="main">${mob ? `<div class="mfilt"><select data-a="filter" data-k="site" aria-label="Site">${siteOpts(V.site, true)}</select><select data-a="filter" data-k="pole" aria-label="Pôle">${poleOpts(V.pole, true)}</select></div>` : ''}${mainHtml()}</main>
   <nav class="bottom">
-    ${[['week', '▦', 'Planning'], ['month', '▤', 'Mois'], ['recap', '∑', 'Récap']].map(([v, i, l]) => `<button class="${V.view === v || (v === 'week' && V.view === 'year') ? 'on' : ''}" data-a="view" data-v="${v}"><b>${i}</b>${l}</button>`).join('')}
-    <button data-a="openSim"><b>⚗</b>Simul.</button><button data-a="toggleMenu"><b>⋯</b>Plus</button>
+    ${[['week', '▦', 'Planning'], ['month', '▤', 'Mois'], ['recap', '∑', 'Récap']].map(([v, i, l]) => `<button aria-label="${l}" class="${V.view === v || (v === 'week' && V.view === 'year') ? 'on' : ''}" data-a="view" data-v="${v}"><b>${i}</b></button>`).join('')}
+    <button data-a="openSim" aria-label="Simulation"><b>⚗</b></button><button data-a="toggleMenu" aria-label="Plus"><b>⋯</b></button>
   </nav>`;
   const m = $('.main'); if (m) { m.scrollTop = sc; m.scrollLeft = scx; }
   if (V.view === 'week' && !mob && !sc) { const g = $('#wkgrid'); if (g && g.dataset.first) $('.main').scrollTop = +g.dataset.first; }
 }
+const ICON_USER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
+const ICON_VIEW = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
+function vmHtml() {
+  const mm = V.wkModeM || 'day';
+  return `<div class="menu vm">${[['day', 'Jour'], ['line', 'Horizontal'], ['team', 'Par personne']].map(([k, l]) => `<button class="${mm === k ? 'on' : ''}" data-a="wkModeM" data-m="${k}"><span>${mm === k ? '✓' : ''}</span>${l}</button>`).join('')}</div>`;
+}
+ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; render(); };
 function menuHtml() {
   const it = (a, i, l) => `<button data-a="${a}"><span>${i}</span>${l}</button>`;
   return `<div class="menu">${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
@@ -1089,6 +1109,7 @@ function mainHtml() {
 /* ── Actions générales ── */
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-a]');
+  if (V.vm && !(t && t.dataset.a === 'toggleVm') && !e.target.closest('.vm')) { V.vm = false; if (!t) { render(); return; } }
   if (V.menu && !(t && t.dataset.a === 'toggleMenu') && !e.target.closest('.menu')) { V.menu = false; if (!t) { render(); return; } }
   if (!t) return;
   if (t.tagName === 'SELECT' || t.tagName === 'INPUT') return;
@@ -1100,7 +1121,7 @@ document.addEventListener('change', e => {
   const f = ACT[t.dataset.a]; if (f) f(t.dataset, t, e);
 });
 ACT.closeModal = (d, t) => t.closest('.ov').remove();
-ACT.toggleMenu = () => { V.menu = !V.menu; render(); };
+ACT.toggleMenu = () => { V.menu = !V.menu; V.vm = false; render(); };
 ACT.toggleSide = () => { V.side = !V.side; render(); };
 ACT.view = d => { V.view = d.v; V.menu = false; render(); };
 ACT.filter = (d, t) => { V[d.k] = t.value; render(); };
@@ -1218,7 +1239,7 @@ function weekGridHtml(days, per) {
 /* ── iPhone : choix de l'affichage (jour / par personne / horizontal) ── */
 function mobileWeekHtml() {
   const mm = V.wkModeM || 'day', mon = PT.mondayOf(V.date), days = PT.rangeDays(mon, PT.addDays(mon, 6));
-  const bar = `<div class="mbar"><div class="seg">${[['day', 'Jour'], ['line', 'Horizontal'], ['team', 'Par personne']].map(([k, l]) => `<button class="${mm === k ? 'on' : ''}" data-a="wkModeM" data-m="${k}">${l}</button>`).join('')}</div></div>`;
+  const bar = '';
   if (mm === 'day') return bar + dayListHtml();
   ST.blocks = {};
   const per = days.map(d => viewBlocks(d));
@@ -1226,7 +1247,7 @@ function mobileWeekHtml() {
   const dayBtns = `<div class="mbar" style="padding-top:0"><div class="seg">${days.map(d => `<button class="${V.wkDay === d ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Sem.</button></div></div>`;
   return bar + dayBtns + weekLineHtml(days, per);
 }
-ACT.wkModeM = d => { V.wkModeM = d.m; render(); };
+ACT.wkModeM = d => { V.wkModeM = d.m; V.vm = false; render(); };
 
 /* ── Jour (iPhone) ── */
 function dayListHtml() {
