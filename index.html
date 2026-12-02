@@ -275,6 +275,16 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
   .bottom button{height:42px;padding:0;display:flex;align-items:center;justify-content:center}
   .bottom button svg{display:block}
 }
+.mo-dots{display:flex;flex-wrap:wrap;gap:3px}
+.dot.hole{background:transparent!important;border:2px solid var(--bad);width:9px;height:9px;box-sizing:border-box}
+.mo-c.nok{border-color:rgba(255,127,127,.55)} .mo-c.cf{border-color:#fbbf24}
+.mo-c.empty{border-style:dashed;opacity:.65} .mo-c.sel{background:var(--surface3);border-color:var(--accent)}
+.mo-w{color:#fbbf24;font-size:10px;margin-left:3px;font-style:normal}
+.mo-sq{display:inline-block;width:11px;height:9px;border:1px dashed var(--muted);border-radius:3px;vertical-align:middle}
+.mo-leg{display:flex;flex-direction:column;gap:5px;padding:4px 14px 8px;font-size:12px;color:var(--muted)} .mo-leg i{display:inline-block;vertical-align:middle;margin-right:4px}
+.mo-pan{padding:6px 12px 20px}
+@media (max-width:860px){.mo-c{min-height:58px}.mo-c .dn{font-size:13px}}
+@media (max-width:860px){.mo-c .dn{white-space:nowrap}}
 </style>
 </head>
 <body>
@@ -1284,15 +1294,24 @@ ACT.pickDay = d => { V.date = d.d; render(); };
 function monthHtml() {
   const x = PT.pdate(V.date), first = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), start = PT.mondayOf(first);
   const last = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)), weeks = PT.weeksIn(first, last), tod = PT.today(), mob = isMobile();
+  ST.blocks = {};
   let cells = PT.DAYS3.map(d => `<div class="mo-h">${d}</div>`).join('');
   weeks.forEach(w => PT.rangeDays(w, PT.addDays(w, 6)).forEach(d => {
     const bl = viewBlocks(d), out = d < first || d > last, max = mob ? 2 : 4;
-    cells += `<div class="mo-c${out ? ' out' : ''}${d === tod ? ' today' : ''}" data-a="gotoDay" data-d="${d}"><div class="dn">${PT.pdate(d).getDate()}${PT.pdate(d).getDate() === 1 ? ' ' + PT.MONTHS[PT.pdate(d).getMonth()].slice(0, 4).toLowerCase() + '.' : ''}</div>
-      ${mob ? `<div>${bl.slice(0, 6).map(b => `<span class="dot" style="background:${b.color};margin:1px"></span>`).join('')}</div>`
+    const nok = bl.some(b => b.status === 'nok'), cf = bl.some(b => b.conflict);
+    const sel = mob && d === V.mDay;
+    cells += `<div class="mo-c${out ? ' out' : ''}${d === tod ? ' today' : ''}${nok ? ' nok' : ''}${cf ? ' cf' : ''}${!bl.length && !out ? ' empty' : ''}${sel ? ' sel' : ''}" data-a="${mob ? 'monthPick' : 'gotoDay'}" data-d="${d}"><div class="dn">${PT.pdate(d).getDate()}${PT.pdate(d).getDate() === 1 ? ' ' + PT.MONTHS[PT.pdate(d).getMonth()].slice(0, mob ? 3 : 4).toLowerCase() + (mob ? '' : '.') : ''}${cf ? '<span class="mo-w">⚠</span>' : ''}</div>
+      ${mob ? `<div class="mo-dots">${bl.slice(0, 9).map(b => `<span class="dot${b.status === 'nok' ? ' hole' : ''}" style="background:${b.status === 'nok' ? 'transparent' : b.color};border-color:${b.color}"></span>`).join('')}${bl.length > 9 ? `<span class="mo-m">+${bl.length - 9}</span>` : ''}</div>`
       : bl.slice(0, max).map(b => `<div class="mo-e" style="background:${b.color}">${b.start.slice(0, 5)} ${esc(b.label)}${b.conflict ? ' ⚠' : ''}</div>`).join('') + (bl.length > max ? `<div class="mo-m">+${bl.length - max}</div>` : '')}</div>`;
   }));
-  return `<div class="mo">${cells}</div>`;
+  if (!mob) return `<div class="mo">${cells}</div>`;
+  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><i class="mo-sq"></i> case vide : personne ce jour-là</span></div>`;
+  const dd = V.mDay && V.mDay >= first && V.mDay <= last ? V.mDay : '', bl = dd ? viewBlocks(dd) : [];
+  const panel = dd ? `<div class="mo-pan"><div class="row" style="margin-bottom:8px"><div class="grow"><b>${fmtDateLong(dd)}</b></div><button class="btn sm" data-a="gotoDay" data-d="${dd}">Ouvrir le jour</button></div>
+    ${bl.length ? bl.map(b => `<div class="slot" data-a="openSlot" data-k="${regBlock(b)}"><div class="bar" style="background:${b.color}"></div><div class="grow"><div class="row"><span class="tt">${b.start}–${b.end}</span><span class="grow"></span>${b.conflict ? '<span class="chip bad">⚠ conflit</span>' : ''}${({ ok: '<span class="chip ok">Remplacé</span>', nok: '<span class="chip bad">À remplacer</span>', exchange: '<span class="chip">Échange</span>' })[b.status] || ''}</div><div class="who">${esc(full(b.w))}</div><div class="small muted">${esc(b.place)}${b.sub ? ' · ' + esc(b.sub) : ''}</div></div></div>`).join('') : '<div class="muted small">Personne ce jour-là.</div>'}</div>` : '<div class="mo-pan muted small" style="text-align:center">Touche un jour pour voir son détail.</div>';
+  return `<div class="mo">${cells}</div>${legend}${panel}`;
 }
+ACT.monthPick = d => { V.mDay = V.mDay === d.d ? '' : d.d; render(); };
 ACT.gotoDay = d => { V.date = d.d; V.view = 'week'; render(); };
 
 /* ── Année ── */
