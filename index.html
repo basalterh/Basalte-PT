@@ -268,6 +268,8 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 @media (max-width:860px){ .logo{display:none} .navlabel{flex:1;text-align:left;min-width:0;overflow:visible;white-space:nowrap;text-overflow:clip} .top .spacer{display:none} }
 @media (max-width:860px){.mfilt+.mbar,.mfilt+.dpills{margin-top:6px}}
 @media (max-width:860px){ .logo{display:block!important} .top{gap:5px;padding:0 8px} .top .btn.icon{width:34px;min-width:34px;padding:0} .navlabel{flex:1 1 auto;min-width:0;font-size:13.5px;overflow:hidden;text-overflow:ellipsis} .top .chip{padding:0 6px} }
+@media (max-width:860px){ .dpills{overflow:hidden} .dpill{min-width:0} .dpill .c{font-size:11px;text-transform:lowercase}
+ .daysel{overflow:hidden} .daysel .seg{display:flex;width:100%;min-width:0} .daysel .seg button{flex:1;min-width:0;padding:0 2px;font-size:11.5px;white-space:nowrap} }
 </style>
 </head>
 <body>
@@ -1245,7 +1247,7 @@ function mobileWeekHtml() {
   ST.blocks = {};
   const per = days.map(d => viewBlocks(d));
   if (mm === 'team') return bar + weekTeamHtml(days, per);
-  const dayBtns = `<div class="mbar" style="padding-top:0"><div class="seg">${days.map(d => `<button class="${V.wkDay === d ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Sem.</button></div></div>`;
+  const dayBtns = `<div class="mbar daysel" style="padding-top:0"><div class="seg">${days.map(d => `<button class="${V.wkDay === d ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Sem.</button></div></div>`;
   return bar + dayBtns + weekLineHtml(days, per);
 }
 ACT.wkModeM = d => { V.wkModeM = d.m; V.vm = false; render(); };
@@ -1255,7 +1257,7 @@ function dayListHtml() {
   const mon = PT.mondayOf(V.date), days = PT.rangeDays(mon, PT.addDays(mon, 6)), tod = PT.today();
   ST.blocks = {};
   const pills = days.map(d => { const n = viewBlocks(d).length;
-    return `<button class="dpill${d === V.date ? ' on' : ''}${d === tod ? ' today' : ''}" data-a="pickDay" data-d="${d}"><div class="d">${PT.DAYS3[PT.dow(d)]}</div><div class="n">${PT.pdate(d).getDate()}</div><div class="c">${n ? n + ' cr.' : ''}</div></button>`; }).join('');
+    return `<button class="dpill${d === V.date ? ' on' : ''}${d === tod ? ' today' : ''}" data-a="pickDay" data-d="${d}"><div class="d">${PT.DAYS3[PT.dow(d)]}</div><div class="n">${PT.pdate(d).getDate()}</div><div class="c">${PT.MONTHS[PT.pdate(d).getMonth()].slice(0, 3).toLowerCase()}</div></button>`; }).join('');
   const bl = viewBlocks(V.date);
   return `<div class="dpills">${pills}</div><div class="pad" style="padding-top:4px">
     <div class="row" style="margin-bottom:10px"><div class="grow"><b>${fmtDateLong(V.date)}</b></div><button class="btn sm" data-a="addSlot" data-d="${V.date}">+ Créneau</button></div>
