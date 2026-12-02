@@ -302,6 +302,12 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .tpc-time select{min-width:0;width:100%;padding-left:8px;padding-right:20px}
 .tpadd{display:flex;gap:8px;align-items:center;margin-top:4px} .tpadd select{flex:1;min-width:0}
 @media (max-width:860px){.tpc-time select{font-size:15px;padding-right:14px}}
+.tptabs{display:flex;width:100%;margin-bottom:12px} .tptabs button{flex:1;position:relative} .tptabs em{font-style:normal;font-size:10px;margin-left:5px;opacity:.7}
+.tpg-h .btn{height:28px;font-size:12px;padding:0 10px}
+.tpr{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:12px 12px;border-radius:11px;background:var(--surface2);border:1px solid var(--line);margin-bottom:6px}
+.tpr b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+.tpr .hrs{font-variant-numeric:tabular-nums;font-weight:700} .tpr .mn{font-size:11px;color:var(--muted);min-width:38px;text-align:right} .tpr i{font-style:normal;color:var(--muted);font-size:18px}
+.tpc.open{border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -1899,12 +1905,13 @@ ACT.openHistory = async () => {
 ACT.openSettings = () => {
   V.menu = false; render();
   ST.tplDraft = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.start).localeCompare(b.site + b.pole + b.start)).map(t => ({ ...t }));
+  ST.tplOpen = -1; ST.tplTab = V.site || 'BE1';
   ST.setEl = openModal({ title: 'Réglages', cls: 'lg', body: '', foot: '<button class="btn pri" data-a="saveSettings">Enregistrer</button>' });
   settingsRender();
 };
 function settingsSync() {
   const el = ST.setEl; if (!el || !$('#se_h', el)) return;
-  ST.setH = $('#se_h', el).value; if ($('#tp_new', el)) ST.tplNew = $('#tp_new', el).value; ST.setPl = {}; $$('[data-pl]', el).forEach(i => { ST.setPl[i.dataset.pl] = i.value; });
+  ST.setH = $('#se_h', el).value; ST.setPl = {}; $$('[data-pl]', el).forEach(i => { ST.setPl[i.dataset.pl] = i.value; });
   $$('[data-tp]', el).forEach(r => { const t = ST.tplDraft[+r.dataset.tp]; const pl = $('.tp-p', r).value.split('|'); t.site = pl[0]; t.pole = pl[1]; t.name = $('.tp-n', r).value; t.start = $('.tp-a', r).value; t.end = $('.tp-b', r).value; t.min = +$('.tp-m', r).value; });
 }
 function settingsRender() {
@@ -1914,23 +1921,29 @@ function settingsRender() {
     <h4 style="margin-bottom:8px">Créneaux types</h4>
     <p class="small muted" style="margin-bottom:10px">Les horaires qui reviennent chaque semaine, par salle et par pôle. Dans la fiche d\'une personne, tu choisis un créneau type et les jours. Modifier un créneau type ne change <b>pas</b> les créneaux déjà attribués. « Min. » = nombre de personnes à avoir au minimum (sinon alerte dans Mois).</p>
     ${(() => {
-      const groups = {}; ST.tplDraft.forEach((t, i) => { (groups[`${t.site}|${t.pole}`] ||= []).push([t, i]); });
-      const keys = Object.keys(groups).sort((a, b) => PT.SITES.indexOf(a.split('|')[0]) - PT.SITES.indexOf(b.split('|')[0]) || PT.POLES.indexOf(a.split('|')[1]) - PT.POLES.indexOf(b.split('|')[1]));
-      if (!keys.length) return '<div class="small muted" style="margin-bottom:8px">Aucun créneau type pour l\'instant.</div>';
-      return keys.map(k => { const [si, po] = k.split('|');
-        return `<div class="tpg"><div class="tpg-h"><b>${esc(placeLabel(si, po))}</b><span>${groups[k].length} créneau${groups[k].length > 1 ? 'x' : ''}</span></div>
-        ${groups[k].map(([t, i]) => `<div class="tpc" data-tp="${i}"><input type="hidden" class="tp-p" value="${esc(k)}">
-          <div class="tpc-top"><input class="tp-n tn" placeholder="Nom (ex. Service soir)" value="${esc(t.name)}"><button class="x" data-a="tplRm" data-i="${i}" title="Supprimer ce créneau type" aria-label="Supprimer">✕</button></div>
-          <div class="tpc-time"><select class="tp-a" aria-label="Début">${timeOpts(t.start)}</select><i>→</i><select class="tp-b" aria-label="Fin">${timeOpts(t.end)}</select>
-          <select class="tp-m" title="Nombre minimum de personnes sur ce créneau" aria-label="Minimum de personnes">${[0, 1, 2, 3].map(n => `<option value="${n}"${PT.tplMin(t) === n ? ' selected' : ''}>${n ? 'Min. ' + n : 'Aucun min.'}</option>`).join('')}</select></div></div>`).join('')}</div>`; }).join('');
+      const tab = ST.tplTab || V.site || 'BE1', open = ST.tplOpen;
+      const cnt = si => ST.tplDraft.filter(t => t.site === si).length;
+      const tabs = `<div class="seg tptabs">${PT.SITES.map(si => `<button class="${si === tab ? 'on' : ''}" data-a="tplTab" data-s="${si}">${si}${cnt(si) ? `<em>${cnt(si)}</em>` : ''}</button>`).join('')}</div>`;
+      const secs = PT.POLES.map(po => {
+        const list = ST.tplDraft.map((t, i) => [t, i]).filter(([t]) => t.site === tab && t.pole === po).sort((a, b) => PT.t2m(a[0].start) - PT.t2m(b[0].start));
+        const rows = list.map(([t, i]) => i === open
+          ? `<div class="tpc open" data-tp="${i}"><input type="hidden" class="tp-p" value="${esc(tab + '|' + po)}">
+              <div class="tpc-top"><input class="tp-n tn" placeholder="Nom (ex. Soir)" value="${esc(t.name)}"><button class="x" data-a="tplRm" data-i="${i}" aria-label="Supprimer">🗑</button></div>
+              <div class="tpc-time"><select class="tp-a" aria-label="Début">${timeOpts(t.start)}</select><i>→</i><select class="tp-b" aria-label="Fin">${timeOpts(t.end)}</select>
+              <select class="tp-m" aria-label="Minimum de personnes">${[0, 1, 2, 3].map(n => `<option value="${n}"${PT.tplMin(t) === n ? ' selected' : ''}>${n ? 'Min. ' + n : 'Aucun min.'}</option>`).join('')}</select></div>
+              <button class="btn sm pri" data-a="tplOpen" data-i="-1">OK</button></div>`
+          : `<button class="tpr" data-a="tplOpen" data-i="${i}"><b>${esc(t.name || 'Sans nom')}</b><span class="hrs">${t.start}–${t.end}</span><span class="mn">${PT.tplMin(t) ? 'min ' + PT.tplMin(t) : '–'}</span><i>›</i></button>`).join('');
+        return `<div class="tpg"><div class="tpg-h"><b>${esc(poleLabel(po))}</b><button class="btn sm ghost" data-a="tplAdd" data-s="${tab}" data-p="${po}">+ Ajouter</button></div>${rows || '<div class="small muted" style="padding:2px 4px 6px">Aucun créneau type.</div>'}</div>`; }).join('');
+      return tabs + secs;
     })()}
-    <div class="tpadd"><select id="tp_new" aria-label="Salle et pôle">${placeOpt(ST.tplNew || `${V.site || 'BE1'}|${V.pole || 'ACCUEIL'}`)}</select><button class="btn sm" data-a="tplAdd">+ Ajouter</button></div>
-    <button class="btn sm" style="margin-top:8px" data-a="tplSuggest" title="Repère les horaires les plus utilisés dans les plannings actuels">✨ Proposer depuis mes horaires actuels</button>
+    <button class="btn sm" style="margin-top:6px" data-a="tplSuggest" title="Repère les horaires les plus utilisés dans les plannings actuels (3 par pôle au maximum)">✨ Proposer depuis mes horaires actuels</button>
     <h4 style="margin:22px 0 8px">Général</h4>
     <div class="fg"><label class="f">Seuil d'heures par semaine (si la fiche n'en précise pas)</label><input id="se_h" type="number" step="0.5" min="1" value="${esc(H)}"><div class="small muted" style="margin-top:4px">Sert au calcul des heures supplémentaires et des alertes. À vérifier avec ta convention collective / ton comptable.</div></div>
     <label class="f">Noms des pôles</label>${PT.POLES.map(p => `<div class="row" style="margin-bottom:6px"><span class="small muted" style="width:110px">${p}</span><input data-pl="${p}" value="${esc(PL[p] !== undefined ? PL[p] : poleLabel(p))}"></div>`).join('')}` });
 }
-ACT.tplAdd = () => { settingsSync(); const sel = $('#tp_new', ST.setEl); ST.tplNew = sel ? sel.value : ''; const [ls, lp] = (ST.tplNew || 'BE1|ACCUEIL').split('|'); const l = { site: ls, pole: lp }; ST.tplDraft.push({ id: PT.uid('m'), site: l.site, pole: l.pole, name: '', start: '09:00', end: '17:00' }); settingsRender(); };
+ACT.tplAdd = d => { settingsSync(); ST.tplDraft.push({ id: PT.uid('m'), site: d.s, pole: d.p, name: '', start: '09:00', end: '17:00' }); ST.tplTab = d.s; ST.tplOpen = ST.tplDraft.length - 1; settingsRender(); };
+ACT.tplTab = d => { settingsSync(); ST.tplTab = d.s; ST.tplOpen = -1; settingsRender(); };
+ACT.tplOpen = d => { settingsSync(); ST.tplOpen = +d.i; settingsRender(); };
 // Repère, par salle et pôle, les horaires qui reviennent le plus dans les créneaux récurrents actuels
 ACT.tplSuggest = () => {
   settingsSync();
@@ -1941,7 +1954,7 @@ ACT.tplSuggest = () => {
   Object.entries(cnt).forEach(([k, n]) => { const [site, pole, start, end] = k.split('|'); if (!have.has(k)) (byPlace[`${site}|${pole}`] ||= []).push({ site, pole, start, end, n }); });
   let added = 0;
   Object.keys(byPlace).sort().forEach(pl => {
-    const list = byPlace[pl].filter(t => t.n >= 2 || byPlace[pl].length <= 3).sort((a, b) => b.n - a.n).slice(0, 6).sort((a, b) => PT.t2m(a.start) - PT.t2m(b.start));
+    const list = byPlace[pl].filter(t => t.n >= 2 || byPlace[pl].length <= 3).sort((a, b) => b.n - a.n).slice(0, 3).sort((a, b) => PT.t2m(a.start) - PT.t2m(b.start));
     list.forEach(t => {
       const a = PT.t2m(t.start), e = PT.t2m(t.end, true), word = a >= 15 * 60 ? 'Soir' : (e <= 16 * 60 && a < 12 * 60) ? 'Matin' : a < 11 * 60 ? 'Journée' : 'Après-midi';
       const same = ST.tplDraft.filter(x => x.site === t.site && x.pole === t.pole && x.name.startsWith(word)).length;
@@ -1951,7 +1964,7 @@ ACT.tplSuggest = () => {
   settingsRender();
   toast(added ? `${added} créneau(x) type proposé(s) : renomme et ajuste, puis enregistre` : 'Aucun nouvel horaire fréquent trouvé', 5000);
 };
-ACT.tplRm = d => { settingsSync(); ST.tplDraft.splice(+d.i, 1); settingsRender(); };
+ACT.tplRm = d => { settingsSync(); ST.tplDraft.splice(+d.i, 1); ST.tplOpen = -1; settingsRender(); };
 ACT.saveSettings = () => {
   settingsSync(); const el = ST.setEl, h = +ST.setH, pl = {};
   Object.entries(ST.setPl || {}).forEach(([k, v]) => { pl[k] = String(v).trim() || PT.POLE_LABELS[k]; });
