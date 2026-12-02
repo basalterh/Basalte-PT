@@ -311,6 +311,14 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .tpr .hrs small{display:block;font-size:10.5px;font-weight:600;color:var(--muted);text-align:right}
 .tpdays{margin:2px 0 4px}
 .tpdays{display:grid!important;grid-template-columns:repeat(7,1fr);gap:4px} .tpdays span{min-width:0!important;width:100%;padding:8px 0!important;font-size:12px!important}
+@media (max-width:860px){
+  .rctbl{table-layout:fixed;width:100%;font-size:12px}
+  .rctbl th{font-size:8.5px;letter-spacing:0;padding:6px 2px;line-height:1.15;white-space:normal;overflow-wrap:anywhere;text-align:right;vertical-align:bottom}
+  .rctbl th:first-child{text-align:left;padding-left:6px;width:21%}
+  .rctbl td{padding:9px 2px;font-size:12px;white-space:nowrap} .rctbl td.rcn{padding-left:6px;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+  .rctbl td.rcn .dot{width:7px;height:7px;margin-right:2px}
+  .rctbl td:last-child,.rctbl th:last-child{padding-right:6px}
+}
 </style>
 </head>
 <body>
@@ -1757,13 +1765,13 @@ function recapHtml() {
     <div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
       <input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">
       <div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>
-    <div class="card" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Personne</th><th class="num">Ses heures</th><th class="num">Reprises</th><th class="num">Total</th><th class="num">Heures sup.</th><th class="num">À rendre</th><th class="num">Solde récup.</th></tr></thead><tbody>
-    ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td><span class="dot" style="background:${r.e.color}"></span> ${esc(full(r.e))}</td>
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Heures sup.</th><th class="num">À rendre</th><th class="num">Solde récup.</th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
       <td class="num">${PT.fmtH(r.h.own)}</td><td class="num">${PT.fmtH(r.h.taken)}</td><td class="num"><b>${PT.fmtH(r.h.total)}</b></td>
       <td class="num ${r.over ? 'over' : ''}">${r.over ? '+' + PT.fmtH(r.over) : '—'}</td><td class="num">${r.h.dues ? PT.fmtH(r.h.dues) : '—'}</td>
       <td class="num ${r.rb.balance > 0 ? 'pos' : r.rb.balance < 0 ? 'neg' : ''}">${r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '—'}</td></tr>`).join('')}
     <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.own)}</td><td class="num">${PT.fmtH(tot.taken)}</td><td class="num"><b>${PT.fmtH(tot.total)}</b></td><td class="num over">${tot.over ? '+' + PT.fmtH(tot.over) : '—'}</td><td class="num">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td></td></tr></tbody></table></div>
-    <p class="small muted" style="margin-top:10px">« Ses heures » = ses créneaux non remplacés. « Reprises » = créneaux pris à d'autres (échanges inclus). « Heures sup. » = dépassement du seuil hebdomadaire (fiche ou réglage général), calculé semaine entière lundi→dimanche tous sites confondus. « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
+    <p class="small muted" style="margin-top:10px">« Heures réelles » = ses créneaux non remplacés. « Heures en plus » = créneaux pris à d'autres (échanges inclus). « Heures sup. » = dépassement du seuil hebdomadaire (fiche ou réglage général), calculé semaine entière lundi→dimanche tous sites confondus. « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
 }
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(V.date || PT.today()), p = d.p; R.preset = p;
@@ -1776,7 +1784,7 @@ ACT.rcPreset = d => {
 ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.rc.to < ST.rc.from) ST.rc.to = ST.rc.from; render(); };
 ACT.rcCsv = () => {
   const rows = rcRows(), f = n => (n / 60).toFixed(2).replace('.', ',');
-  const csv = ['Personne;Ses heures;Reprises;Total;Heures sup;A rendre;Solde recup'].concat(rows.map(r => [full(r.e), f(r.h.own), f(r.h.taken), f(r.h.total), f(r.over), f(r.h.dues), f(r.rb.balance)].join(';'))).join('\n');
+  const csv = ['Personne;Heures réelles;Heures en plus;Total;Heures sup;A rendre;Solde recup'].concat(rows.map(r => [full(r.e), f(r.h.own), f(r.h.taken), f(r.h.total), f(r.over), f(r.h.dues), f(r.rb.balance)].join(';'))).join('\n');
   fileDownload(`recap_${ST.rc.from}_${ST.rc.to}.csv`, '﻿' + csv, 'text/csv');
 };
 ACT.rcDetail = d => {
@@ -1785,7 +1793,7 @@ ACT.rcDetail = d => {
   ST.rcEmp = e.id;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
     <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem.</span><span class="chip ${rb.over ? 'warn' : ''}">Heures sup. : ${PT.fmtH(rb.over)}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span><span class="chip ${rb.balance > 0 ? 'ok' : rb.balance < 0 ? 'bad' : ''}">Solde : ${PT.fmtHs(rb.balance)}</span></div>
-    <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Ses heures</th><th class="num">Reprises</th><th class="num">Total</th><th class="num">Sup.</th></tr></thead><tbody>
+    <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup.</th></tr></thead><tbody>
     ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b></td><td class="num ${w.over ? 'over' : ''}">${w.over ? '+' + PT.fmtH(w.over) : '—'}</td></tr>`).join('')}</tbody></table>
     <h4 style="margin:16px 0 8px">Récupérations</h4>
     ${rec.map(r => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(r.date)}</b> · ${PT.fmtH(r.mins)} <span class="muted small">${esc(r.note || '')}</span></div><button class="x" data-a="rcDelRecup" data-id="${r.id}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune récupération posée sur la période.</div>'}
@@ -2087,7 +2095,7 @@ function pdfPlan(doc, from, to, scope) {
 function pdfRecap(doc, from, to, scope) {
   const saved = ST.rc.from, savedT = ST.rc.to; ST.rc.from = from; ST.rc.to = to; const rows = rcRows(); ST.rc.from = saved; ST.rc.to = savedT;
   pdfHead(doc, `Récapitulatif des heures - ${fmtDate(from)} au ${fmtDate(to)}`, scope);
-  const cols = [['Personne', 70], ['Ses heures', 35], ['Reprises', 35], ['Total', 35], ['Heures sup.', 35], ['A rendre', 30], ['Solde récup.', 35]];
+  const cols = [['Personne', 70], ['Heures réelles', 35], ['Heures en plus', 35], ['Total', 35], ['Heures sup.', 35], ['A rendre', 30], ['Solde récup.', 35]];
   let y = 24; const hd = () => { doc.setFillColor(30, 43, 77); doc.rect(10, y, 277, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(n), i ? x + w - 2 : x + 2, y + 5.4, { align: i ? 'right' : 'left' }); x += w; }); y += 8; doc.setTextColor(0); }; hd();
   rows.forEach(r => {
