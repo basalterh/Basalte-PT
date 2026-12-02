@@ -111,6 +111,7 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 /* ── Planning : horizontal (heures en colonnes) ── */
 .ln{padding:10px 14px 20px;min-width:fit-content}
 .ln-h{position:sticky;top:0;z-index:5;display:flex;background:var(--bg);border-bottom:1px solid var(--line)}
+.ns{display:none}
 .ln-n{width:190px;flex:none;position:sticky;left:0;z-index:3;display:flex;align-items:center;gap:7px;padding:0 10px;background:var(--bg);font-weight:650;font-size:13px}
 .ln-t{position:relative;flex:1;height:100%}
 .ln-h .ln-t{height:26px}.ln-h .ln-t span{position:absolute;top:5px;font-size:11px;color:var(--faint);padding-left:4px;border-left:1px solid var(--line);height:20px}
@@ -232,6 +233,14 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
   input,select,textarea{font-size:16px;height:42px}
   .md{border-radius:18px 18px 0 0;max-height:92dvh;align-self:flex-end;width:100%!important} .ov{align-items:flex-end;padding:0}
   .gr{grid-template-columns:1fr 1fr}
+  .nf{display:none} .ns{display:inline}
+  .ln{padding:6px 8px 16px} .ln-n{width:98px;padding:0 4px;gap:5px;font-size:12px} .ln-n .tiny{display:none}
+  .ln-r{height:38px} .ln-day{font-size:13px;margin:10px 0 4px}
+  .ln-b{font-size:11.5px}
+  .pad:has(.tm){padding:6px} .tm{min-width:640px;font-size:11px} .tm th.who{width:92px;padding:6px 4px}
+  .tm tbody th.who{font-size:12px} .tm tbody th.who .dot{margin-right:4px;width:7px;height:7px}
+  .tc{padding:2px 4px;font-size:10.5px} .tc b{white-space:nowrap} .tc .s{font-size:9px} .tc .pl{display:none}
+  .tm .add{display:none}
   .shmain .sh-pl,.shtime{flex:1 1 100%} .shmain .sh-c{flex:1 1 60%} .shsum>div{min-width:46px}
   .gr .x{grid-column:1/-1}
   .mo{gap:3px;padding:8px} .mo-c{min-height:62px;padding:3px} .mo-e{font-size:9px;padding:0 3px}
@@ -239,6 +248,11 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 }
 @media print{
   body{background:#fff;color:#000;overflow:visible} #app,.toast,.ov{display:none!important}
+}
+@media (max-width:860px){
+  .tc b{font-size:10px;letter-spacing:-.2px}
+  .tc .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .tm td{overflow:hidden}
 }
 </style>
 </head>
@@ -1149,9 +1163,9 @@ function weekLineHtml(days, per) {
     const offs = edgeEmps(days).filter(e => !PT.inContract(S_(), e.id, d) && !by[e.id]);
     return `<div class="ln-day${d === tod ? ' tdy' : ''}"><span>${fmtDateLong(d)}</span><button class="btn sm" data-a="addSlot" data-d="${d}">+ Créneau</button></div>` +
       (ids.map(id => { const e = emp(id), tot = by[id].reduce((s, b) => s + b.o.mins, 0);
-        return `<div class="ln-r"><div class="ln-n"><span class="dot" style="background:${e.color}"></span><span class="ellip">${esc(full(e))}</span><span class="tiny muted">${PT.fmtH(tot)}</span></div>
+        return `<div class="ln-r"><div class="ln-n"><span class="dot" style="background:${e.color}"></span><span class="ellip nf">${esc(full(e))}</span><span class="ellip ns">${esc(short(e))}</span><span class="tiny muted">${PT.fmtH(tot)}</span></div>
           <div class="ln-t" style="min-width:${H * 54}px">${grid}${by[id].map(b => { const l = (PT.t2m(b.start) - lo * 60) / W * 100, w = (PT.t2m(b.end, true) - PT.t2m(b.start)) / W * 100;
-            return `<div class="ln-b${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="left:${l}%;width:calc(${w}% - 2px);background:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}<span>${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</span>${['ok', 'nok', 'exchange'].includes(b.status) ? `<i class="st ${b.status}"></i>` : ''}</div>`; }).join('')}</div></div>`; }).join('') + offs.map(e => `<div class="ln-r"><div class="ln-n"><span class="dot" style="background:${e.color}"></span><span class="ellip">${esc(full(e))}</span></div><div class="ln-t" style="min-width:${H * 54}px"><div class="ln-hc">Hors contrat</div></div></div>`).join('') || (offs.length ? '' : '<div class="muted small" style="padding:10px 14px">Aucun créneau ce jour-là.</div>'));
+            return `<div class="ln-b${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="left:${l}%;width:calc(${w}% - 2px);background:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}<span>${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</span>${['ok', 'nok', 'exchange'].includes(b.status) ? `<i class="st ${b.status}"></i>` : ''}</div>`; }).join('')}</div></div>`; }).join('') + offs.map(e => `<div class="ln-r"><div class="ln-n"><span class="dot" style="background:${e.color}"></span><span class="ellip nf">${esc(full(e))}</span><span class="ellip ns">${esc(short(e))}</span></div><div class="ln-t" style="min-width:${H * 54}px"><div class="ln-hc">Hors contrat</div></div></div>`).join('') || (offs.length ? '' : '<div class="muted small" style="padding:10px 14px">Aucun créneau ce jour-là.</div>'));
   }).join('');
   return `<div class="ln">${hdr}${sections}</div>`;
 }
@@ -1164,8 +1178,8 @@ function weekTeamHtml(days, per) {
   const showPlace = !V.site || !V.pole;
   const head = days.map((d, i) => `<th class="${d === tod ? 'tdy' : ''}">${PT.DAYS3[i]} ${PT.pdate(d).getDate()} <button class="add" data-a="addSlot" data-d="${d}" aria-label="Ajouter">+</button></th>`).join('');
   const rows = ids.map(id => { const e = emp(id), cols = by[id]; let tot = 0;
-    const tds = cols.map((c, di) => !PT.inContract(S_(), id, days[di]) ? '<td class="hc">hors contrat</td>' : `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s">${esc(showPlace ? b.place : '')}${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
-    return `<tr><th class="who"><span class="dot" style="background:${e.color}"></span>${esc(full(e))}</th>${tds}<td class="num"><b>${PT.fmtH(tot)}</b></td></tr>`; }).join('');
+    const tds = cols.map((c, di) => !PT.inContract(S_(), id, days[di]) ? '<td class="hc">hors contrat</td>' : `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s"><span class="pl">${esc(showPlace ? b.place : '')}</span>${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
+    return `<tr><th class="who"><span class="dot" style="background:${e.color}"></span><span class="nf">${esc(full(e))}</span><span class="ns">${esc(short(e))}</span></th>${tds}<td class="num"><b>${PT.fmtH(tot)}</b></td></tr>`; }).join('');
   return `<div class="pad"><table class="tm"><thead><tr><th class="who"></th>${head}<th>Total</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted" style="padding:20px">Aucun créneau cette semaine.</td></tr>'}</tbody></table></div>`;
 }
 function weekGridHtml(days, per) {
