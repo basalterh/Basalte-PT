@@ -1332,7 +1332,7 @@ function monthHtml() {
       : bl.slice(0, max).map(b => `<div class="mo-e" style="background:${b.color}">${b.start.slice(0, 5)} ${esc(b.label)}${b.conflict ? ' ⚠' : ''}</div>`).join('') + (bl.length > max ? `<div class="mo-m">+${bl.length - max}</div>` : '')}</div>`;
   }));
   if (!mob) return `<div class="mo">${cells}</div>`;
-  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><i class="mo-sq"></i> case vide : personne ce jour-là</span><span><i class="mo-g">−1</i> fond rouge : un créneau type sans personne (minimum non atteint)</span></div>`;
+  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><b style="color:var(--accent);margin-right:6px">+6</b>personnes en plus, non affichées (la case montre 9 points au maximum)</span><span><i class="mo-sq"></i> case vide : personne ce jour-là</span><span><i class="mo-g">−1</i> fond rouge : un créneau type sans personne (minimum non atteint)</span></div>`;
   const dd = V.mDay && V.mDay >= first && V.mDay <= last ? V.mDay : '', bl = dd ? viewBlocks(dd) : [];
   const gapBox = dd ? gapsHtml(dd) : '';
   const panel = dd ? `<div class="mo-pan"><div class="row" style="margin-bottom:8px"><div class="grow"><b>${fmtDateLong(dd)}</b></div><button class="btn sm" data-a="gotoDay" data-d="${dd}">Ouvrir le jour</button></div>${gapBox}
