@@ -122,6 +122,21 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .ln-b{position:absolute;top:3px;bottom:3px;border-radius:7px;padding:0 6px;color:#08111f;font-size:11px;display:flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.35);border:1px solid rgba(0,0,0,.2)}
 .ln-b:hover{filter:brightness(1.08);z-index:2} .ln-b span{font-size:10px;opacity:.75;overflow:hidden;text-overflow:ellipsis}
 .ln-b.nokb{outline:2px dashed #dc2626;outline-offset:-2px;opacity:.8} .ln-b i.st{flex:none;width:9px;height:9px;border-radius:50%;margin-left:auto}
+/* ── Fiche employé : onglet horaires ── */
+.shsum{display:flex;gap:6px;margin-bottom:14px;overflow:auto}
+.shsum>div{flex:1;min-width:52px;background:var(--surface2);border:1px solid var(--line);border-radius:11px;padding:7px 4px;text-align:center}
+.shsum>div:first-child{flex:1.7;background:var(--accent-soft);border-color:rgba(93,217,211,.35)}
+.shsum b{display:block;font-size:15px} .shsum span{white-space:nowrap;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.shsum>div.on{border-color:var(--line2)} .shsum>div:not(.on):not(:first-child){opacity:.55}
+.shday{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;overflow:hidden;background:var(--surface)}
+.shd-h{display:flex;align-items:center;gap:10px;padding:7px 8px 7px 12px;background:var(--surface2)}
+.shrow{padding:8px 10px;border-top:1px solid var(--line)}
+.shmain{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.shmain .sh-pl{flex:2 1 150px;min-width:0} .shmain .sh-c{flex:2 1 150px;min-width:0}
+.shtime{display:flex;align-items:center;gap:4px;flex:1 1 170px} .shtime select{min-width:0} .shtime i{font-style:normal;color:var(--muted)}
+.shopt{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.shopt label{flex:1 1 140px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);display:block}
+.shopt label>*{margin-top:4px;text-transform:none;letter-spacing:0;font-weight:400}
 /* ── Planning : semaine par personne ── */
 .tm{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed;min-width:900px}
 .tm th{position:sticky;top:0;z-index:3;background:var(--surface);padding:8px 6px;text-align:center;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--line)}
@@ -207,6 +222,7 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
   input,select,textarea{font-size:16px;height:42px}
   .md{border-radius:18px 18px 0 0;max-height:92dvh;align-self:flex-end;width:100%!important} .ov{align-items:flex-end;padding:0}
   .gr{grid-template-columns:1fr 1fr}
+  .shmain .sh-pl,.shtime{flex:1 1 100%} .shmain .sh-c{flex:1 1 60%} .shsum>div{min-width:46px}
   .gr .x{grid-column:1/-1}
   .mo{gap:3px;padding:8px} .mo-c{min-height:62px;padding:3px} .mo-e{font-size:9px;padding:0 3px}
   .menu{right:6px}
@@ -1353,7 +1369,7 @@ function empSync() {
   const el = ST.empEl, D = ST.emp; if (!el || !$('#ef_nom', el)) return;
   D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.active = $('#ef_act', el).checked;
   $$('[data-ms]', el).forEach(r => { const i = +r.dataset.ms; D.memberships[i] = { site: $('.ms-s', r).value, pole: $('.ms-p', r).value, poste: $('.ms-t', r).value }; });
-  $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; s.site = $('.sh-s', r).value; s.pole = $('.sh-p', r).value; s.day = +$('.sh-d', r).value;
+  $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.day = +$('.sh-d', r).value;
     s.start = $('.sh-a', r).value; s.end = $('.sh-b', r).value; s.cycle = $('.sh-c', r).value; s.from = $('.sh-f', r).value || null; s.to = $('.sh-t', r).value || null; });
   $$('[data-ab]', el).forEach(r => { const a = D.absences[+r.dataset.ab]; a.from = $('.ab-f', r).value; a.to = $('.ab-t', r).value;
     const sc = $('.ab-s', r).value; a.site = sc ? sc.split('|')[0] : null; a.pole = sc ? sc.split('|')[1] : null; });
@@ -1371,14 +1387,21 @@ function empRender() {
     <div class="fg"><label class="f">Postes (site · pôle)</label>${D.memberships.map((m, i) => `<div class="gr" data-ms="${i}" style="--cols:1.3fr 1.3fr 1.2fr 28px">
       <select class="ms-s">${siteOpts(m.site)}</select><select class="ms-p">${poleOpts(m.pole)}</select><input class="ms-t" placeholder="Poste (ex. Serveur)" value="${esc(m.poste)}"><button class="x" data-a="empRmMs" data-i="${i}">✕</button></div>`).join('')}
       <button class="btn sm" data-a="empAddMs">+ Ajouter un poste</button></div>`;
-  else if (tab === 'sh') body = `<p class="small muted" style="margin-bottom:10px">Créneaux qui se répètent. Une personne peut avoir des créneaux dans plusieurs sites et pôles ; l'appli prévient en cas de chevauchement.</p>
-    ${D.shifts.map((s, i) => `<div class="card" data-sh="${i}" style="margin-bottom:8px;padding:9px"><div class="gr" style="--cols:1.4fr .9fr .8fr .8fr 28px">
-      <select class="sh-s">${siteOpts(s.site)}</select><select class="sh-p">${poleOpts(s.pole)}</select>
-      <select class="sh-a">${timeOpts(s.start)}</select><select class="sh-b">${timeOpts(s.end)}</select><button class="x" data-a="empRmSh" data-i="${i}">✕</button></div>
-      <div class="gr" style="--cols:1fr 1.6fr 1fr 1fr;margin-top:6px"><select class="sh-d">${PT.DAYS.map((n, k) => `<option value="${k}"${k === s.day ? ' selected' : ''}>${n}</option>`).join('')}</select>
-      <select class="sh-c">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}"${c.v === s.cycle ? ' selected' : ''}>${c.l}</option>`).join('')}</select>
-      <input type="date" class="sh-f" value="${s.from || ''}" title="Valable à partir du"><input type="date" class="sh-t" value="${s.to || ''}" title="Jusqu'au"></div></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucun créneau récurrent.</div>'}
-    <button class="btn sm" data-a="empAddSh">+ Ajouter un créneau récurrent</button>`;
+  else if (tab === 'sh') {
+    const avg = x => { const m = PT.dur(x.start, x.end), c = PT.valueToCycle(x.cycle); return c.type === 'every' ? m / (c.every || 1) : m * [1, 2, 3, 4].filter(i => (c.mask || 1) & (1 << (i - 1))).length / 4.33; };
+    const dayTot = d => D.shifts.filter(x => x.day === d).reduce((t, x) => t + avg(x), 0), grand = D.shifts.reduce((t, x) => t + avg(x), 0);
+    const placeOpt = (sel) => PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    body = `<div class="shsum"><div><b>${PT.fmtH(Math.round(grand))}</b><span>/ sem.</span></div>${PT.DAYS3.map((n, d) => `<div class="${dayTot(d) ? 'on' : ''}"><b>${dayTot(d) ? PT.fmtH(Math.round(dayTot(d))) : '–'}</b><span>${n}</span></div>`).join('')}</div>
+    ${PT.DAYS.map((name, d) => { const list = D.shifts.map((x, i) => [x, i]).filter(([x]) => x.day === d).sort((p, q) => PT.t2m(p[0].start) - PT.t2m(q[0].start));
+      return `<div class="shday"><div class="shd-h"><b>${name}</b><span class="muted small">${list.length ? PT.fmtH(Math.round(dayTot(d))) : 'repos'}</span><span class="grow"></span><button class="btn ghost sm" data-a="empAddSh" data-d="${d}">+ Ajouter</button></div>
+      ${list.map(([x, i]) => `<div class="shrow" data-sh="${i}"><div class="shmain">
+        <select class="sh-pl">${placeOpt(`${x.site}|${x.pole}`)}</select>
+        <span class="shtime"><select class="sh-a">${timeOpts(x.start)}</select><i>→</i><select class="sh-b">${timeOpts(x.end)}</select></span>
+        <select class="sh-c">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}"${c.v === x.cycle ? ' selected' : ''}>${c.l}</option>`).join('')}</select>
+        <button class="x" data-a="empShOpt" data-i="${i}" title="Plus d'options (jour, dates)">⋯</button><button class="x" data-a="empRmSh" data-i="${i}" title="Supprimer">✕</button></div>
+        <div class="shopt${x._open || x.from || x.to ? '' : ' hide'}"><label>Jour<select class="sh-d" data-a="empShDay">${PT.DAYS.map((n, k) => `<option value="${k}"${k === x.day ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+          <label>Valable à partir du<input type="date" class="sh-f" value="${x.from || ''}"></label><label>Jusqu'au<input type="date" class="sh-t" value="${x.to || ''}"></label></div></div>`).join('')}</div>`; }).join('')}`;
+  }
   else body = `<p class="small muted" style="margin-bottom:10px">Congés, arrêts, absences. Les créneaux concernés passent « à remplacer ». Tu peux limiter l'absence à un site ou un pôle.</p>
     ${D.absences.map((a, i) => `<div class="gr" data-ab="${i}" style="--cols:1fr 1fr 1.4fr 28px"><input type="date" class="ab-f" value="${a.from || ''}"><input type="date" class="ab-t" value="${a.to || ''}">
       <select class="ab-s"><option value="">Partout</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
@@ -1392,7 +1415,9 @@ ACT.empTab = d => { empSync(); ST.empTab = d.t; empRender(); };
 ACT.empColor = d => { empSync(); ST.emp.color = d.c; empRender(); };
 ACT.empAddMs = () => { empSync(); ST.emp.memberships.push({ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }); empRender(); };
 ACT.empRmMs = d => { empSync(); ST.emp.memberships.splice(+d.i, 1); empRender(); };
-ACT.empAddSh = () => { empSync(); const m = ST.emp.memberships[0] || { site: 'BE1', pole: 'ACCUEIL' }; ST.emp.shifts.push({ id: null, site: m.site, pole: m.pole, day: 0, start: '09:00', end: '17:00', cycle: 'every|1|0', from: null, to: null }); empRender(); };
+ACT.empShOpt = d => { empSync(); const x = ST.emp.shifts[+d.i]; x._open = !x._open; empRender(); };
+ACT.empShDay = () => { empSync(); empRender(); };
+ACT.empAddSh = d => { empSync(); const m = ST.emp.memberships[0] || { site: 'BE1', pole: 'ACCUEIL' }; ST.emp.shifts.push({ id: null, site: m.site, pole: m.pole, day: +(d.d || 0), start: '09:00', end: '17:00', cycle: 'every|1|0', from: null, to: null }); empRender(); };
 ACT.empRmSh = d => { empSync(); ST.emp.shifts.splice(+d.i, 1); empRender(); };
 ACT.empAddAb = () => { empSync(); ST.emp.absences.push({ id: null, from: PT.today(), to: PT.today(), site: null, pole: null }); empRender(); };
 ACT.empRmAb = d => { empSync(); ST.emp.absences.splice(+d.i, 1); empRender(); };
