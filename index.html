@@ -146,6 +146,7 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .dayck input:checked+span{background:var(--accent);color:#06201f;border-color:var(--accent)}
 .tplrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
 .tplrow .tn{flex:2 1 140px;min-width:0} .tplrow .tt{flex:1 1 100px;min-width:0}
+.mbar{padding:10px 12px 8px;overflow:auto;position:sticky;left:0}.mbar .seg{display:inline-flex;min-width:max-content}
 /* ── Planning : semaine par personne ── */
 .tm{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed;min-width:900px}
 .tm th{position:sticky;top:0;z-index:3;background:var(--surface);padding:8px 6px;text-align:center;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--line)}
@@ -1062,7 +1063,7 @@ function menuHtml() {
     ${Store.mode === 'online' ? '<hr>' + it('logout', '⏏', 'Déconnexion') : ''}</div>`;
 }
 function mainHtml() {
-  if (V.view === 'week') return isMobile() ? dayListHtml() : weekHtml();
+  if (V.view === 'week') return isMobile() ? mobileWeekHtml() : weekHtml();
   if (V.view === 'month') return monthHtml();
   if (V.view === 'year') return yearHtml();
   return recapHtml();
@@ -1196,6 +1197,19 @@ function weekGridHtml(days, per) {
   return `<div class="wk" id="wkgrid" data-first="${first}"><div class="wk-day" style="border-left:0"></div>${head}
     <div class="wk-axis" style="height:${H * HP}px">${axis}</div>${cols}</div>`;
 }
+
+/* ── iPhone : choix de l'affichage (jour / par personne / horizontal) ── */
+function mobileWeekHtml() {
+  const mm = V.wkModeM || 'day', mon = PT.mondayOf(V.date), days = PT.rangeDays(mon, PT.addDays(mon, 6));
+  const bar = `<div class="mbar"><div class="seg">${[['day', 'Jour'], ['line', 'Horizontal'], ['team', 'Par personne']].map(([k, l]) => `<button class="${mm === k ? 'on' : ''}" data-a="wkModeM" data-m="${k}">${l}</button>`).join('')}</div></div>`;
+  if (mm === 'day') return bar + dayListHtml();
+  ST.blocks = {};
+  const per = days.map(d => viewBlocks(d));
+  if (mm === 'team') return bar + weekTeamHtml(days, per);
+  const dayBtns = `<div class="mbar" style="padding-top:0"><div class="seg">${days.map(d => `<button class="${V.wkDay === d ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Sem.</button></div></div>`;
+  return bar + dayBtns + weekLineHtml(days, per);
+}
+ACT.wkModeM = d => { V.wkModeM = d.m; render(); };
 
 /* ── Jour (iPhone) ── */
 function dayListHtml() {
