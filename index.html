@@ -285,6 +285,13 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .mo-pan{padding:6px 12px 20px}
 @media (max-width:860px){.mo-c{min-height:58px}.mo-c .dn{font-size:13px}}
 @media (max-width:860px){.mo-c .dn{white-space:nowrap}}
+
+.mo-c.gap{background:rgba(255,127,127,.13);border-color:rgba(255,127,127,.7)}
+.mo-g{display:inline-block;margin-left:4px;font-size:10px;font-weight:800;color:#06201f;background:var(--bad);border-radius:6px;padding:0 4px;font-style:normal}
+.gapbox{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.gaprow{display:flex;gap:10px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,127,127,.12);border:1px solid rgba(255,127,127,.5)}
+.gaprow b{color:var(--bad)}
+@media (max-width:860px){.mo-c .mo-g{font-size:9px;padding:0 3px;margin-left:2px;vertical-align:1px}.mo-c .dn{overflow:hidden}.mo-leg .mo-g{font-size:10px;margin:0 6px 0 0}}
 </style>
 </head>
 <body>
@@ -453,6 +460,25 @@ function dayBlocks(S, date, f = {}) {
     });
   });
   return out;
+}
+
+/* ── 1.7b Minimum de personnes par créneau type ── */
+// Un créneau type exige `min` personnes (par défaut 1, sauf pôle Événement). Est comptée toute personne présente
+// (non absente, remplaçant compris) sur le même site+pôle dont le créneau recouvre au moins la moitié de la plage.
+const tplMin = t => (t.min !== undefined && t.min !== null) ? +t.min : (t.pole === 'EVENEMENT' ? 0 : 1);
+function gaps(S, date, f = {}) {
+  const tpls = Object.values((S.settings && S.settings.templates) || {}), out = [];
+  if (!tpls.length) return out;
+  const blocks = dayBlocks(S, date, {});
+  tpls.forEach(t => {
+    const min = tplMin(t); if (!min) return;
+    if (f.site && t.site !== f.site) return; if (f.pole && t.pole !== f.pole) return;
+    const ta = t2m(t.start), tb = t2m(t.end, true), T = tb - ta; if (T <= 0) return;
+    const have = blocks.filter(o => o.site === t.site && o.pole === t.pole && o.status !== 'nok' &&
+      (Math.min(t2m(o.end, true), tb) - Math.max(t2m(o.start), ta)) * 2 >= T).length;
+    if (have < min) out.push({ date, site: t.site, pole: t.pole, name: t.name, start: t.start, end: t.end, min, have, tplId: t.id });
+  });
+  return out.sort((a, b) => (a.site + a.pole + a.start).localeCompare(b.site + b.pole + b.start));
 }
 
 /* ── 1.8 Engagements d'une personne (créneaux où elle travaille vraiment) ── */
@@ -773,7 +799,7 @@ function oldWindow(e) {
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
   SITES, POLES, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
-  emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, commitments, conflictsFor, hours, weekHours, thresholdMins,
+  emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
 })();
@@ -1283,6 +1309,7 @@ function dayListHtml() {
   const bl = viewBlocks(V.date);
   return `<div class="dpills">${pills}</div><div class="pad" style="padding-top:4px">
     <div class="row" style="margin-bottom:10px"><div class="grow"><b>${fmtDateLong(V.date)}</b></div><button class="btn sm" data-a="addSlot" data-d="${V.date}">+ Créneau</button></div>
+    ${gapsHtml(V.date)}
     ${bl.length ? bl.map(b => `<div class="slot" data-a="openSlot" data-k="${regBlock(b)}"><div class="bar" style="background:${b.color}"></div>
       <div class="grow"><div class="row"><span class="tt">${b.start}–${b.end}</span><span class="grow"></span>${b.conflict ? '<span class="chip bad">⚠ conflit</span>' : ''}${({ ok: '<span class="chip ok">Remplacé</span>', nok: '<span class="chip bad">À remplacer</span>', exchange: '<span class="chip">Échange</span>' })[b.status] || ''}</div>
       <div class="who">${esc(full(b.w))}</div><div class="small muted">${esc(b.place)}${b.sub ? ' · ' + esc(b.sub) : ''}</div></div></div>`).join('')
@@ -1298,19 +1325,46 @@ function monthHtml() {
   let cells = PT.DAYS3.map(d => `<div class="mo-h">${d}</div>`).join('');
   weeks.forEach(w => PT.rangeDays(w, PT.addDays(w, 6)).forEach(d => {
     const bl = viewBlocks(d), out = d < first || d > last, max = mob ? 2 : 4;
-    const nok = bl.some(b => b.status === 'nok'), cf = bl.some(b => b.conflict);
+    const nok = bl.some(b => b.status === 'nok'), cf = bl.some(b => b.conflict), gp = out ? [] : PT.gaps(S_(), d, { site: V.site, pole: V.pole });
     const sel = mob && d === V.mDay;
-    cells += `<div class="mo-c${out ? ' out' : ''}${d === tod ? ' today' : ''}${nok ? ' nok' : ''}${cf ? ' cf' : ''}${!bl.length && !out ? ' empty' : ''}${sel ? ' sel' : ''}" data-a="${mob ? 'monthPick' : 'gotoDay'}" data-d="${d}"><div class="dn">${PT.pdate(d).getDate()}${PT.pdate(d).getDate() === 1 ? ' ' + PT.MONTHS[PT.pdate(d).getMonth()].slice(0, mob ? 3 : 4).toLowerCase() + (mob ? '' : '.') : ''}${cf ? '<span class="mo-w">⚠</span>' : ''}</div>
+    cells += `<div class="mo-c${out ? ' out' : ''}${d === tod ? ' today' : ''}${nok ? ' nok' : ''}${cf ? ' cf' : ''}${gp.length ? ' gap' : ''}${!bl.length && !out ? ' empty' : ''}${sel ? ' sel' : ''}" data-a="${mob ? 'monthPick' : 'gotoDay'}" data-d="${d}"><div class="dn">${PT.pdate(d).getDate()}${PT.pdate(d).getDate() === 1 ? ' ' + PT.MONTHS[PT.pdate(d).getMonth()].slice(0, mob ? 3 : 4).toLowerCase() + (mob ? '' : '.') : ''}${cf ? '<span class="mo-w">⚠</span>' : ''}${gp.length ? `<span class="mo-g" title="Minimum non atteint">−${gp.length}</span>` : ''}</div>
       ${mob ? `<div class="mo-dots">${bl.slice(0, 9).map(b => `<span class="dot${b.status === 'nok' ? ' hole' : ''}" style="background:${b.status === 'nok' ? 'transparent' : b.color};border-color:${b.color}"></span>`).join('')}${bl.length > 9 ? `<span class="mo-m">+${bl.length - 9}</span>` : ''}</div>`
       : bl.slice(0, max).map(b => `<div class="mo-e" style="background:${b.color}">${b.start.slice(0, 5)} ${esc(b.label)}${b.conflict ? ' ⚠' : ''}</div>`).join('') + (bl.length > max ? `<div class="mo-m">+${bl.length - max}</div>` : '')}</div>`;
   }));
   if (!mob) return `<div class="mo">${cells}</div>`;
-  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><i class="mo-sq"></i> case vide : personne ce jour-là</span></div>`;
+  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><i class="mo-sq"></i> case vide : personne ce jour-là</span><span><i class="mo-g">−1</i> fond rouge : un créneau type sans personne (minimum non atteint)</span></div>`;
   const dd = V.mDay && V.mDay >= first && V.mDay <= last ? V.mDay : '', bl = dd ? viewBlocks(dd) : [];
-  const panel = dd ? `<div class="mo-pan"><div class="row" style="margin-bottom:8px"><div class="grow"><b>${fmtDateLong(dd)}</b></div><button class="btn sm" data-a="gotoDay" data-d="${dd}">Ouvrir le jour</button></div>
+  const gapBox = dd ? gapsHtml(dd) : '';
+  const panel = dd ? `<div class="mo-pan"><div class="row" style="margin-bottom:8px"><div class="grow"><b>${fmtDateLong(dd)}</b></div><button class="btn sm" data-a="gotoDay" data-d="${dd}">Ouvrir le jour</button></div>${gapBox}
     ${bl.length ? bl.map(b => `<div class="slot" data-a="openSlot" data-k="${regBlock(b)}"><div class="bar" style="background:${b.color}"></div><div class="grow"><div class="row"><span class="tt">${b.start}–${b.end}</span><span class="grow"></span>${b.conflict ? '<span class="chip bad">⚠ conflit</span>' : ''}${({ ok: '<span class="chip ok">Remplacé</span>', nok: '<span class="chip bad">À remplacer</span>', exchange: '<span class="chip">Échange</span>' })[b.status] || ''}</div><div class="who">${esc(full(b.w))}</div><div class="small muted">${esc(b.place)}${b.sub ? ' · ' + esc(b.sub) : ''}</div></div></div>`).join('') : '<div class="muted small">Personne ce jour-là.</div>'}</div>` : '<div class="mo-pan muted small" style="text-align:center">Touche un jour pour voir son détail.</div>';
   return `<div class="mo">${cells}</div>${legend}${panel}`;
 }
+/* ── Créneaux types sans personne ── */
+function gapsHtml(date) {
+  const g = PT.gaps(S_(), date, { site: V.site, pole: V.pole }); ST.gaps = ST.gaps || {};
+  if (!g.length) return '';
+  return `<div class="gapbox">${g.map(x => { const k = x.date + '|' + x.tplId; ST.gaps[k] = x;
+    return `<div class="gaprow"><div class="grow"><b>Il manque ${x.min - x.have} personne${x.min - x.have > 1 ? 's' : ''}</b><div class="small">${esc(placeLabel(x.site, x.pole))} · ${esc(x.name)} ${x.start}–${x.end}</div></div><button class="btn sm" data-a="gapSuggest" data-k="${esc(k)}">Proposer</button></div>`; }).join('')}</div>`;
+}
+ACT.gapSuggest = d => {
+  const x = ST.gaps[d.k]; if (!x) return;
+  const S = S_(), c = PT.candidatesFor(S, x).filter(k => !k.out);
+  const row = k => { const e = emp(k.empId), cf = k.conflicts.length;
+    return `<div class="slot" data-a="gapFill" data-k="${esc(d.k)}" data-e="${k.empId}"><div class="bar" style="background:${e.color}"></div><div class="grow"><div class="row"><b>${esc(full(e))}</b><span class="grow"></span>${k.member ? '<span class="chip ok">Du pôle</span>' : '<span class="chip">Autre pôle</span>'}</div>
+      <div class="small muted">${cf ? '⚠ déjà placé·e : ' + esc(k.conflicts.map(z => placeLabel(z.site, z.pole) + ' ' + z.start + '–' + z.end).join(', ')) : 'Disponible'} · ${PT.fmtH(k.weekMins)} cette semaine → ${PT.fmtH(k.afterMins)}${k.over ? ` (<span style="color:var(--bad)">+${PT.fmtH(k.over)} au-dessus du seuil</span>)` : ''}</div></div></div>`; };
+  const free = c.filter(k => !k.conflicts.length), busy = c.filter(k => k.conflicts.length);
+  openModal({ title: `Combler : ${placeLabel(x.site, x.pole)} · ${x.name}`, body: `<div class="small muted" style="margin-bottom:10px">${fmtDateLong(x.date)} · ${x.start}–${x.end}. Touche une personne pour l'ajouter sur ce créneau.</div>
+    ${free.slice(0, 8).map(row).join('') || '<div class="muted small">Personne n\'est libre à cette heure.</div>'}
+    ${busy.length ? `<div class="small muted" style="margin:12px 0 6px">Déjà placées à cette heure</div>${busy.slice(0, 4).map(row).join('')}` : ''}` });
+};
+ACT.gapFill = async (d, t) => {
+  const x = ST.gaps[d.k], S = S_(); if (!x) return;
+  const conf = PT.conflictsFor(S, d.e, x.date, x.start, x.end);
+  if (conf.length && !(await confirmBox('Cette personne est déjà placée à cette heure. Ajouter quand même ?', 'Ajouter', false))) return;
+  Store.run(tx => { tx.put('extras', PT.uid('t'), { empId: d.e, site: x.site, pole: x.pole, date: x.date, start: x.start, end: x.end, tag: null });
+    tx.log(`Minimum comblé : ${PT.nameOf(S, d.e)} le ${x.date} ${x.start}-${x.end} (${x.site} ${x.pole} — ${x.name})`); });
+  t.closest('.ov').remove(); toast('Créneau ajouté'); render();
+};
 ACT.monthPick = d => { V.mDay = V.mDay === d.d ? '' : d.d; render(); };
 ACT.gotoDay = d => { V.date = d.d; V.view = 'week'; render(); };
 
@@ -1841,7 +1895,7 @@ ACT.openSettings = () => {
 function settingsSync() {
   const el = ST.setEl; if (!el || !$('#se_h', el)) return;
   ST.setH = $('#se_h', el).value; ST.setPl = {}; $$('[data-pl]', el).forEach(i => { ST.setPl[i.dataset.pl] = i.value; });
-  $$('[data-tp]', el).forEach(r => { const t = ST.tplDraft[+r.dataset.tp]; const pl = $('.tp-p', r).value.split('|'); t.site = pl[0]; t.pole = pl[1]; t.name = $('.tp-n', r).value; t.start = $('.tp-a', r).value; t.end = $('.tp-b', r).value; });
+  $$('[data-tp]', el).forEach(r => { const t = ST.tplDraft[+r.dataset.tp]; const pl = $('.tp-p', r).value.split('|'); t.site = pl[0]; t.pole = pl[1]; t.name = $('.tp-n', r).value; t.start = $('.tp-a', r).value; t.end = $('.tp-b', r).value; t.min = +$('.tp-m', r).value; });
 }
 function settingsRender() {
   const s = S_().settings, el = ST.setEl, H = ST.setH !== undefined ? ST.setH : s.defaultWeekMins / 60, PL = ST.setPl || {};
@@ -1850,7 +1904,7 @@ function settingsRender() {
     <h4 style="margin-bottom:8px">Créneaux types</h4>
     <p class="small muted" style="margin-bottom:10px">Les horaires qui reviennent chaque semaine, par salle et par pôle (ex. « Service soir » 18:00–22:30). Ensuite, dans la fiche d'une personne, tu choisis un créneau type et les jours : plus besoin de ressaisir les horaires. Modifier un créneau type ne change <b>pas</b> les créneaux déjà attribués.</p>
     ${ST.tplDraft.map((t, i) => `<div class="tplrow" data-tp="${i}"><select class="tp-p" style="flex:2 1 150px;min-width:0">${placeOpt(`${t.site}|${t.pole}`)}</select><input class="tp-n tn" placeholder="Nom (ex. Service soir)" value="${esc(t.name)}">
-      <span class="shtime" style="flex:1 1 170px"><select class="tp-a">${timeOpts(t.start)}</select><i>→</i><select class="tp-b">${timeOpts(t.end)}</select></span><button class="x" data-a="tplRm" data-i="${i}" title="Supprimer">✕</button></div>`).join('') || '<div class="small muted" style="margin-bottom:8px">Aucun créneau type pour l\'instant.</div>'}
+      <span class="shtime" style="flex:1 1 170px"><select class="tp-a">${timeOpts(t.start)}</select><i>→</i><select class="tp-b">${timeOpts(t.end)}</select></span><select class="tp-m" title="Nombre minimum de personnes sur ce créneau" style="flex:0 0 96px">${[0, 1, 2, 3].map(n => `<option value="${n}"${PT.tplMin(t) === n ? ' selected' : ''}>${n ? 'Min. ' + n : 'Pas de min.'}</option>`).join('')}</select><button class="x" data-a="tplRm" data-i="${i}" title="Supprimer">✕</button></div>`).join('') || '<div class="small muted" style="margin-bottom:8px">Aucun créneau type pour l\'instant.</div>'}
     <div class="row wrap"><button class="btn sm" data-a="tplAdd">+ Ajouter un créneau type</button><button class="btn sm" data-a="tplSuggest" title="Repère les horaires les plus utilisés dans les plannings actuels">✨ Proposer depuis mes horaires actuels</button></div>
     <h4 style="margin:22px 0 8px">Général</h4>
     <div class="fg"><label class="f">Seuil d'heures par semaine (si la fiche n'en précise pas)</label><input id="se_h" type="number" step="0.5" min="1" value="${esc(H)}"><div class="small muted" style="margin-top:4px">Sert au calcul des heures supplémentaires et des alertes. À vérifier avec ta convention collective / ton comptable.</div></div>
@@ -1883,7 +1937,7 @@ ACT.saveSettings = () => {
   Object.entries(ST.setPl || {}).forEach(([k, v]) => { pl[k] = String(v).trim() || PT.POLE_LABELS[k]; });
   if (!(h > 0)) return toast('Seuil invalide');
   for (const t of ST.tplDraft) { if (!t.name.trim()) return toast('Donne un nom à chaque créneau type'); if (PT.t2m(t.end, true) <= PT.t2m(t.start)) return toast(`« ${t.name} » : la fin est avant le début`); }
-  const templates = {}; ST.tplDraft.forEach(t => { templates[t.id] = { id: t.id, site: t.site, pole: t.pole, name: t.name.trim(), start: t.start, end: t.end }; });
+  const templates = {}; ST.tplDraft.forEach(t => { templates[t.id] = { id: t.id, site: t.site, pole: t.pole, name: t.name.trim(), start: t.start, end: t.end, min: t.min === undefined ? PT.tplMin(t) : t.min }; });
   Store.setSettings({ defaultWeekMins: Math.round(h * 60), poleLabels: pl, templates }, 'Réglages modifiés (créneaux types, seuil, noms des pôles)');
   ST.setH = undefined; ST.setPl = undefined; el.remove(); render();
 };
