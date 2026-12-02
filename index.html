@@ -168,7 +168,7 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px}
 .slot{display:flex;gap:10px;align-items:stretch;padding:10px;border-radius:12px;background:var(--surface);border:1px solid var(--line);margin-bottom:8px;cursor:pointer}
 .slot .bar{width:5px;border-radius:5px;flex:none}
-.slot .tm{font-weight:800;font-size:14px} .slot .who{font-weight:650}
+.slot .tt{font-weight:800;font-size:14px} .slot .who{font-weight:650}
 
 /* ── Planning : mois / année ── */
 .mo{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;padding:12px}
@@ -254,6 +254,9 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
   .tc .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
   .tm td{overflow:hidden}
 }
+
+.chip.ok{background:rgba(22,163,74,.18);color:#4ade80}
+@media (max-width:860px){.dpill .c{font-size:8.5px;white-space:nowrap}.slot{padding:9px}.slot .who{font-size:14px}.slot .small{font-size:12px}}
 </style>
 </head>
 <body>
@@ -1230,12 +1233,12 @@ function dayListHtml() {
   const mon = PT.mondayOf(V.date), days = PT.rangeDays(mon, PT.addDays(mon, 6)), tod = PT.today();
   ST.blocks = {};
   const pills = days.map(d => { const n = viewBlocks(d).length;
-    return `<button class="dpill${d === V.date ? ' on' : ''}${d === tod ? ' today' : ''}" data-a="pickDay" data-d="${d}"><div class="d">${PT.DAYS3[PT.dow(d)]}</div><div class="n">${PT.pdate(d).getDate()}</div><div class="c">${n ? '● '.repeat(Math.min(n, 3)).trim() : ''}</div></button>`; }).join('');
+    return `<button class="dpill${d === V.date ? ' on' : ''}${d === tod ? ' today' : ''}" data-a="pickDay" data-d="${d}"><div class="d">${PT.DAYS3[PT.dow(d)]}</div><div class="n">${PT.pdate(d).getDate()}</div><div class="c">${n ? n + ' cr.' : ''}</div></button>`; }).join('');
   const bl = viewBlocks(V.date);
   return `<div class="dpills">${pills}</div><div class="pad" style="padding-top:4px">
     <div class="row" style="margin-bottom:10px"><div class="grow"><b>${fmtDateLong(V.date)}</b></div><button class="btn sm" data-a="addSlot" data-d="${V.date}">+ Créneau</button></div>
     ${bl.length ? bl.map(b => `<div class="slot" data-a="openSlot" data-k="${regBlock(b)}"><div class="bar" style="background:${b.color}"></div>
-      <div class="grow"><div class="row"><span class="tm">${b.start}–${b.end}</span><span class="grow"></span>${b.conflict ? '<span class="chip bad">⚠ conflit</span>' : ''}${['ok', 'nok', 'exchange'].includes(b.status) ? `<i class="dot st ${b.status}"></i>` : ''}</div>
+      <div class="grow"><div class="row"><span class="tt">${b.start}–${b.end}</span><span class="grow"></span>${b.conflict ? '<span class="chip bad">⚠ conflit</span>' : ''}${({ ok: '<span class="chip ok">Remplacé</span>', nok: '<span class="chip bad">À remplacer</span>', exchange: '<span class="chip">Échange</span>' })[b.status] || ''}</div>
       <div class="who">${esc(full(b.w))}</div><div class="small muted">${esc(b.place)}${b.sub ? ' · ' + esc(b.sub) : ''}</div></div></div>`).join('')
       : '<div class="card muted" style="text-align:center;padding:26px">Aucun créneau ce jour-là.</div>'}</div>`;
 }
