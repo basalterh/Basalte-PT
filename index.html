@@ -1453,7 +1453,8 @@ function filterCell() {
   return `<div class="flc" title="${esc(full)}"><b>${V.site ? esc(V.site) : 'Salles'}</b><span>${V.pole ? esc(ab(poleLabel(V.pole))) : 'Pôles'}</span></div>`;
 }
 // Poste occupé : le poste de la fiche pour ce site/pôle (ex. Serveur), à défaut le nom du pôle
-const blockPoste = b => { const m = ((b.w || {}).memberships || []).find(x => x.site === b.o.site && x.pole === b.o.pole);
+const blockPoste = b => { const S = S_(), src = b.o.kind === 'extra' ? S.extras[b.o.extraId] : S.shifts[b.o.shiftId]; if (src && src.poste) return src.poste;
+  const m = ((b.w || {}).memberships || []).find(x => x.site === b.o.site && x.pole === b.o.pole);
   return (m && m.poste) || poleLabel(b.o.pole); };
 function blockInner(b, showPlace) {
   return `<div class="n">${esc(b.label)}</div>${b.sub ? `<div class="s">${esc(b.sub)}</div>` : ''}
@@ -1746,6 +1747,7 @@ ACT.addSlot = d => {
     <div class="fg"><label class="f">Personne</label><select id="as_e">${empOpts(e0.id, sortedEmps().filter(x => x.active !== false))}</select></div>
     <div class="fg"><label class="f">Site</label>${pk('s', PT.SITES, s0, v => v)}</div>
     <div class="fg"><label class="f">Pôle</label>${pk('p', PT.POLES, p0, poleLabel)}</div>
+    <div class="fg" id="as_pw" style="display:none"><label class="f">Poste</label><select id="as_po"></select></div>
     <div class="fg"><label class="f">Date</label><input type="date" id="as_d" value="${d.d || V.date}"><div class="small muted" id="as_dl" style="margin-top:4px"></div></div>
     <div class="fg"><label class="f">Horaires</label><div class="tm-row"><select id="as_a">${timeOpts('09:00')}</select><span class="muted">→</span><select id="as_b">${timeOpts('17:00')}</select><span class="dur" id="as_dur"></span></div></div>
     <div class="fg"><label class="f">Répétition</label><select id="as_c"><option value="">Ce jour seulement</option>${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}">Chaque semaine : ${c.l}</option>`).join('')}</select></div>
@@ -1754,6 +1756,8 @@ ACT.addSlot = d => {
   const chk = () => {
     const g = id => $('#' + id, el).value, S = S_();
     const c = g('as_d') ? PT.conflictsFor(S, g('as_e'), g('as_d'), g('as_a'), g('as_b')) : [];
+    const ps = [...new Set(((emp(g('as_e')) || {}).memberships || []).filter(m => m.site === g('as_s') && m.pole === g('as_p') && m.poste).map(m => m.poste))], po = $('#as_po', el), cur = po.value;
+    po.innerHTML = ps.map(x => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); $('#as_pw', el).style.display = ps.length > 1 ? '' : 'none';
     const dm = PT.t2m(g('as_b'), true) - PT.t2m(g('as_a')); $('#as_dur', el).textContent = dm > 0 ? PT.fmtH(dm) : '⚠';
     $('#as_dl', el).textContent = g('as_d') ? fmtDateLong(g('as_d')) : '';
     $('#as_w', el).innerHTML = c.length ? `<div class="warn-box">⚠ ${esc(short(emp(g('as_e'))))} est déjà placé·e à cette heure : ${c.map(k => placeLabel(k.site, k.pole) + ' ' + k.start + '–' + k.end).join(', ')}</div>` : '';
@@ -1763,14 +1767,14 @@ ACT.addSlot = d => {
 ACT.asPick = d => { const el = ST.addEl; $('#as_' + d.k, el).value = d.v; $$('.pk[data-k=' + d.k + ']', el).forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); ST.addChk(); };
 ACT.addSlotSave = async () => {
   const el = ST.addEl, g = id => $('#' + id, el).value, S = S_();
-  const empId = g('as_e'), site = g('as_s'), pole = g('as_p'), date = g('as_d'), a = g('as_a'), b = g('as_b'), cyc = g('as_c');
+  const empId = g('as_e'), site = g('as_s'), pole = g('as_p'), poste = $('#as_pw', el).style.display === 'none' ? null : (g('as_po') || null), date = g('as_d'), a = g('as_a'), b = g('as_b'), cyc = g('as_c');
   if (!date) return toast('Choisis une date');
   if (PT.t2m(b, true) <= PT.t2m(a)) return toast('La fin doit être après le début');
   const conf = PT.conflictsFor(S, empId, date, a, b);
   if (conf.length && !(await confirmBox('Cette personne est déjà placée à cette heure. Ajouter quand même ?', 'Ajouter', false))) return;
   Store.run((tx) => {
-    if (cyc) tx.put('shifts', PT.uid('s'), { empId, site, pole, day: PT.dow(date), start: a, end: b, cycle: PT.valueToCycle(cyc), from: date, to: null });
-    else tx.put('extras', PT.uid('t'), { empId, site, pole, date, start: a, end: b, tag: null });
+    if (cyc) tx.put('shifts', PT.uid('s'), { empId, site, pole, day: PT.dow(date), start: a, end: b, cycle: PT.valueToCycle(cyc), from: date, to: null, poste });
+    else tx.put('extras', PT.uid('t'), { empId, site, pole, date, start: a, end: b, tag: null, poste });
     tx.log(`Créneau ajouté : ${PT.nameOf(S, empId)} le ${date} ${a}-${b} (${site} ${pole})${cyc ? ' — récurrent' : ''}`);
   });
   el.remove(); toast('Shift ajouté'); render();
@@ -1796,7 +1800,7 @@ function empSync() {
     D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.contractFrom = $('#ef_cf', el).value; D.contractTo = $('#ef_ct', el).value; D.contrat = $('#ef_ctr', el).value; D.active = $('#ef_act', el).checked;
     $$('[data-ms]', el).forEach(r => { const i = +r.dataset.ms; D.memberships[i] = { site: $('.ms-s', r).value, pole: $('.ms-p', r).value, poste: $('.ms-t', r).value }; });
   }
-  $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.day = +$('.sh-d', r).value;
+  $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.poste = pl[2] || null; s.day = +$('.sh-d', r).value;
     s.start = $('.sh-a', r).value; s.end = $('.sh-b', r).value; s.cycle = $('.sh-c', r).value; s.from = $('.sh-f', r).value || null; s.to = $('.sh-t', r).value || null; });
   $$('[data-ab]', el).forEach(r => { const a = D.absences[+r.dataset.ab]; a.from = $('.ab-f', r).value; a.to = $('.ab-t', r).value;
     const sc = $('.ab-s', r).value; a.site = sc ? sc.split('|')[0] : null; a.pole = sc ? sc.split('|')[1] : null; });
@@ -1821,7 +1825,11 @@ function empRender() {
   else if (tab === 'sh') {
     const avg = x => { const m = PT.dur(x.start, x.end), c = PT.valueToCycle(x.cycle); return c.type === 'every' ? m / (c.every || 1) : m * [1, 2, 3, 4].filter(i => (c.mask || 1) & (1 << (i - 1))).length / 4.33; };
     const dayTot = d => D.shifts.filter(x => x.day === d).reduce((t, x) => t + avg(x), 0), grand = D.shifts.reduce((t, x) => t + avg(x), 0);
-    const placeOpt = (sel) => PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    // Une même salle/pôle avec plusieurs postes (ex. Cuisinier et Serveur) : une option par poste
+    const placeOpt = (sel) => PT.SITES.flatMap(si => PT.POLES.flatMap(po => {
+      const ps = [...new Set(D.memberships.filter(m => m.site === si && m.pole === po && m.poste).map(m => m.poste))];
+      return ps.length > 1 ? ps.map(pt => [`${si}|${po}|${pt}`, `${placeLabel(si, po)} — ${pt}`]) : [[`${si}|${po}`, placeLabel(si, po)]];
+    })).map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
     const tpls = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.name).localeCompare(b.site + b.pole + b.name));
     const mine = D.memberships.map(m => `${m.site}|${m.pole}`);
     const tplOpts = tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`))).map(t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end} (${esc(daysLabel(t.days))})</option>`).join('');
@@ -1835,7 +1843,7 @@ function empRender() {
     ${PT.DAYS.map((name, d) => { const list = D.shifts.map((x, i) => [x, i]).filter(([x]) => x.day === d).sort((p, q) => PT.t2m(p[0].start) - PT.t2m(q[0].start));
       return `<div class="shday"><div class="shd-h"><b>${name}</b><span class="muted small">${list.length ? PT.fmtH(Math.round(dayTot(d))) : 'repos'}</span><span class="grow"></span><button class="btn ghost sm" data-a="empAddSh" data-d="${d}">+ Ajouter</button></div>
       ${list.map(([x, i]) => `<div class="shrow" data-sh="${i}">${x.tpl ? `<div class="tiny muted" style="margin-bottom:5px">Shift type : ${esc(x.tpl)}</div>` : ''}<div class="shmain">
-        <select class="sh-pl">${placeOpt(`${x.site}|${x.pole}`)}</select>
+        <select class="sh-pl">${placeOpt(`${x.site}|${x.pole}${x.poste ? '|' + x.poste : ''}`)}</select>
         <span class="shtime"><select class="sh-a">${timeOpts(x.start)}</select><i>→</i><select class="sh-b">${timeOpts(x.end)}</select></span>
         <select class="sh-c">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}"${c.v === x.cycle ? ' selected' : ''}>${c.l}</option>`).join('')}</select>
         <button class="x" data-a="empShOpt" data-i="${i}" title="Plus d'options (jour, dates)">⋯</button><button class="x" data-a="empRmSh" data-i="${i}" title="Supprimer">✕</button></div>
@@ -1884,7 +1892,7 @@ ACT.empSave = () => {
     const keepS = new Set(D.shifts.filter(s => s.id).map(s => s.id));
     Object.values(S.shifts).filter(s => s.empId === id && !keepS.has(s.id)).forEach(s => removeShift(tx, S, s));
     D.shifts.forEach(s => {
-      const cur = s.id && S.shifts[s.id], row = { empId: id, site: s.site, pole: s.pole, day: s.day, start: s.start, end: s.end, cycle: PT.valueToCycle(s.cycle), from: s.from || null, to: s.to || null, tpl: s.tpl || null };
+      const cur = s.id && S.shifts[s.id], row = { empId: id, site: s.site, pole: s.pole, day: s.day, start: s.start, end: s.end, cycle: PT.valueToCycle(s.cycle), from: s.from || null, to: s.to || null, tpl: s.tpl || null, poste: s.poste || null };
       if (cur && (cur.start !== row.start || cur.end !== row.end || cur.day !== row.day || cur.site !== row.site || cur.pole !== row.pole)) removeShift(tx, S, cur), tx.put('shifts', PT.uid('s'), row);
       else tx.put('shifts', s.id || PT.uid('s'), row);
     });
