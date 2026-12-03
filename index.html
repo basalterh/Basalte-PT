@@ -409,6 +409,13 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .tg button.off{background:rgba(220,38,38,.16);border-color:#dc2626;color:#fca5a5}
 .rh-d input:disabled{opacity:.35}
 .rh-sub{margin-top:8px;padding-left:0}.rh-p .rh-d{padding-left:0}
+
+/* Shifts types : cadres en filigrane dans la grille semaine */
+.tplg{position:absolute;left:3px;right:3px;border-radius:9px;border:1px solid rgba(93,217,211,.28);background:rgba(93,217,211,.07);box-shadow:inset 0 0 14px rgba(93,217,211,.06);pointer-events:none;z-index:0}
+.tplg span{position:absolute;left:7px;top:3px;font-size:10px;font-weight:600;letter-spacing:.2px;color:rgba(93,217,211,.55);white-space:nowrap;max-width:95%;overflow:hidden;text-overflow:ellipsis}
+.tplg.miss{border:1px dashed rgba(239,68,68,.55);background:rgba(239,68,68,.07);box-shadow:inset 0 0 14px rgba(239,68,68,.07);pointer-events:auto;cursor:pointer}
+.tplg.miss span{color:rgba(248,113,113,.8)}
+.wk-col .blk{z-index:1}
 </style>
 </head>
 <body>
@@ -1439,7 +1446,7 @@ function weekHtml() {
   const gp = weekGapsHtml(mode === 'line' ? (V.wkDay === 'all' ? days : [days.includes(V.wkDay) ? V.wkDay : (days.includes(V.date) ? V.date : days[0])]) : days);
   if (mode === 'team') return bar + gp + weekTeamHtml(days, per);
   if (mode === 'line') return bar + gp + weekLineHtml(days, per);
-  return bar + gp + weekGridHtml(days, per);
+  return bar + weekGridHtml(days, per);
 }
 // Shifts types sans personne, jour par jour (vues semaine)
 function weekGapsHtml(ds) {
@@ -1485,6 +1492,8 @@ function weekGridHtml(days, per) {
   const mon = days[0], tod = PT.today();
   let lo = 8, hi = 20;
   per.flat().forEach(b => { lo = Math.min(lo, Math.floor(PT.t2m(b.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(b.end, true) / 60)); });
+  const tplAll = Object.values(S_().settings.templates || {}).filter(t => (!V.site || t.site === V.site) && (!V.pole || t.pole === V.pole) && PT.t2m(t.end, true) > PT.t2m(t.start));
+  tplAll.forEach(t => { lo = Math.min(lo, Math.floor(PT.t2m(t.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(t.end, true) / 60)); });
   const H = hi - lo, HP = 46, showPlace = !V.site || !V.pole;
   const axis = Array.from({ length: H + 1 }, (_, i) => `<span style="top:${i * HP}px">${PT.pad(lo + i)}:00</span>`).join('');
   const cols = days.map((d, i) => {
@@ -1497,7 +1506,11 @@ function weekGridHtml(days, per) {
     // nombre de colonnes par groupe de chevauchement
     bl.forEach(b => { b.cols = Math.max(...bl.filter(x => PT.overlap(x.start, x.end, b.start, b.end)).map(x => x.lane)) + 1; });
     const hl = Array.from({ length: H }, (_, k) => `<div class="hl" style="top:${k * HP}px"></div>`).join('');
-    return `<div class="wk-col${d === tod ? ' today' : ''}" style="height:${H * HP}px">${hl}${bl.map(b => {
+    ST.gaps = ST.gaps || {}; const gp = {}; PT.gaps(S_(), d, { site: V.site, pole: V.pole }).forEach(x => { gp[x.tplId] = x; ST.gaps[d + '|' + x.tplId] = x; });
+    const ghosts = tplAll.filter(t => !Array.isArray(t.days) || !t.days.length || t.days.includes(PT.dow(d))).map(t => {
+      const top = PT.t2m(t.start) / 60 * HP - lo * HP, h = (PT.t2m(t.end, true) - PT.t2m(t.start)) / 60 * HP - 2, g = gp[t.id];
+      return `<div class="tplg${g ? ' miss' : ''}"${g ? ` data-a="gapSuggest" data-k="${esc(d + '|' + t.id)}"` : ''} style="top:${top}px;height:${h}px" title="${esc(t.name)} ${t.start}–${t.end}${g ? ' · il manque ' + (g.min - g.have) + ' pers.' : ' · couvert'}"><span>${esc(t.name)}${showPlace ? ' · ' + esc(placeLabel(t.site, t.pole)) : ''}</span></div>`; }).join('');
+    return `<div class="wk-col${d === tod ? ' today' : ''}" style="height:${H * HP}px">${hl}${ghosts}${bl.map(b => {
       const top = (PT.t2m(b.start) / 60 - lo) * HP, h = Math.max(24, (PT.t2m(b.end, true) - PT.t2m(b.start)) / 60 * HP - 2);
       const w = 100 / b.cols;
       return `<div class="blk${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="top:${top}px;height:${h}px;left:calc(${b.lane * w}% + 2px);width:calc(${w}% - 4px);background:${b.color}${b.status === 'nok' ? ';outline:2px dashed #dc2626;outline-offset:-2px;opacity:.8' : ''}">
