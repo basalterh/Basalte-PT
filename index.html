@@ -337,6 +337,10 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .dpills{max-width:860px;margin:0 auto}
 @media (min-width:861px){.logo span{display:inline}.side{width:380px}}
 .top .spacer{display:block!important;flex:1}
+.datenav{display:flex;align-items:center;gap:6px;min-width:0}
+.datenav .navlabel{flex:0 1 auto;font-size:15px;white-space:nowrap}
+.top .btn.today{flex:none;height:32px;padding:0 10px;font-size:12.5px}
+@media (max-width:860px){.datenav{gap:4px}.datenav .navlabel{font-size:13.5px}.top .btn.today{padding:0 8px;font-size:12px}.top{gap:6px;padding:0 8px}.top .btn.icon{width:32px;min-width:32px}}
 </style>
 </head>
 <body>
@@ -1133,8 +1137,8 @@ function render() {
   root.innerHTML = `
   <header class="top">
     <div class="logo"><span>Basalte </span><b>PT</b></div>
-    ${V.view === 'recap' ? '' : `<div class="row"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>`}
-    <button class="navlabel ellip" data-a="nav" data-n="0" title="Revenir à aujourd'hui">${viewLabel()}</button>
+    ${V.view === 'recap' ? `<div class="navlabel">${viewLabel()}</div>` : `<div class="datenav"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel ellip">${viewLabel()}</div><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>
+    <button class="btn sm today" data-a="nav" data-n="0">Aujourd'hui</button>`}
     <div class="spacer"></div>
     ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}</button>` : ''}
     <button class="btn icon${(V.site || V.pole || V.empId) ? ' act' : ''}" data-a="toggleFp" aria-label="Filtres" title="Filtres">${ICON_FILTER}</button>
@@ -1192,7 +1196,7 @@ function vmHtml() {
   const cur = V.view === 'week' ? wkc() : V.view, wide = !isMobile();
   const items = [['day', 'Jour', 'Liste des créneaux d\'une journée'], ['line', 'Horizontal', 'Frise des heures, une ligne par personne']].concat(wide ? [['grid', 'Heures (grille)', 'Jours en colonnes, heures en lignes']] : [])
     .concat([['team', 'Par personne', 'Tableau personne × jour'], ['month', 'Mois', 'Vue du mois']]);
-  return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}<hr><button data-a="nav" data-n="0"><span></span>Aujourd'hui</button></div>`;
+  return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}</div>`;
 }
 function fpHtml() {
   return `<div class="menu fpop"><label class="f">Salle</label><select data-a="filter" data-k="site" aria-label="Salle">${siteOpts(V.site, true)}</select>
