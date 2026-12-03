@@ -376,6 +376,13 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.7}
 .sc-dd>div,.sc-pp>div,.tm-row>*{min-width:0}
 .sc-dd{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .sc{overflow:hidden}
+.menu.fpop{min-width:230px;padding:8px}
+.fp-t{font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);padding:6px 10px 8px}
+.fp-i{display:flex;align-items:center;gap:10px;width:100%;padding:12px 10px;border-radius:12px;text-align:left;font-weight:650;color:inherit}
+.fp-i:active,.fp-i:hover{background:rgba(255,255,255,.06)}
+.fp-i.on{background:rgba(93,217,211,.14);color:var(--accent)}
+.fp-c{width:18px;flex:none;text-align:center;font-weight:800}
+.fp-l{display:flex;flex-direction:column;gap:2px}.fp-l small{font-weight:500;color:var(--muted);font-size:11px}
 </style>
 </head>
 <body>
@@ -1244,12 +1251,13 @@ function vmHtml() {
   return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}</div>`;
 }
 function fpHtml() {
-  const k = V.fp;
-  return `<div class="menu fpop">${k === 'site' ? `<label class="f">Salle</label><select data-a="filter" data-k="site" aria-label="Salle">${siteOpts(V.site, true)}</select>`
-    : `<label class="f">Pôle</label><select data-a="filter" data-k="pole" aria-label="Pôle">${poleOpts(V.pole, true)}</select>`}
-    ${V.empId ? `<button class="btn sm" style="margin-top:10px;width:100%;justify-content:center" data-a="focusEmp" data-id="">Voir tout le monde</button>` : ''}
-    ${V[k] ? `<button class="btn sm ghost" style="margin-top:6px;width:100%;justify-content:center" data-a="clearFilters" data-k="${k}">Retirer le filtre</button>` : ''}</div>`;
+  const k = V.fp, cur = V[k];
+  const items = k === 'site' ? [['', 'Toutes les salles', 'BE1 · BE2 · BE3']].concat(PT.SITES.map(x => [x, x, ''])) : [['', 'Tous les pôles', '']].concat(PT.POLES.map(x => [x, poleLabel(x), '']));
+  return `<div class="menu fpop"><div class="fp-t">${k === 'site' ? 'Salle' : 'Pôle'}</div>
+    ${items.map(([v, l, h]) => `<button class="fp-i${cur === v ? ' on' : ''}" data-a="fpPick" data-k="${k}" data-v="${v}"><span class="fp-c">${cur === v ? '✓' : ''}</span><span class="fp-l">${esc(l)}${h ? `<small>${h}</small>` : ''}</span></button>`).join('')}
+    ${V.empId ? `<button class="btn sm" style="margin-top:8px;width:100%;justify-content:center" data-a="focusEmp" data-id="">Voir tout le monde</button>` : ''}</div>`;
 }
+ACT.fpPick = d => { V[d.k] = d.v; V.fp = false; render(); };
 ACT.toggleFp = d => { V.fp = V.fp === d.k ? false : d.k; V.menu = false; V.vm = false; render(); };
 ACT.clearFilters = d => { if (d && d.k) V[d.k] = ''; else { V.site = ''; V.pole = ''; } V.fp = false; render(); };
 ACT.vmPick = d => {
