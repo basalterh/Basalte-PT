@@ -742,14 +742,28 @@ const monthsOf = (from, to) => { const out = []; let d = pdate(from.slice(0, 7) 
   while (d <= end) { const ms = dstr(new Date(d.getFullYear(), d.getMonth(), 1)), me = dstr(new Date(d.getFullYear(), d.getMonth() + 1, 0)); out.push({ ym: ms.slice(0, 7), from: ms, to: me }); d = new Date(d.getFullYear(), d.getMonth() + 1, 1); } return out; };
 const daysBetween = (a, b) => Math.round((pdate(b) - pdate(a)) / 86400000) + 1;
 // Rapport mois par mois : seules les périodes couvrant des mois ENTIERS comptent ; mois partiel de contrat (entrée / sortie en cours de mois) = seuil au prorata des jours
+// Congés : chaque jour (lundi→samedi) couvert par une absence vaut heures/semaine ÷ 6, dans le contrat
+function leaveMins(S, empId, from, to) {
+  const emp = S.employees[empId], per = Math.round(thresholdMins(S, emp) / 6), days = new Set();
+  (idx(S).absByEmp[empId] || []).forEach(a => rangeDays(a.from < from ? from : a.from, a.to > to ? to : a.to).forEach(d => {
+    if (dow(d) < 6 && (!emp || !emp.contractFrom || d >= emp.contractFrom) && (!emp || !emp.contractTo || d <= emp.contractTo)) days.add(d);
+  }));
+  return { days: days.size, mins: days.size * per };
+}
+// créneaux prévus pendant un congé (non remplacés) : comptés par le crédit congé, pas deux fois
+function absentOwn(S, empId, from, to) {
+  let t = 0;
+  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { if (!o.cover && absenceOn(S, empId, d, o.site, o.pole)) t += o.mins; }));
+  return t;
+}
 function monthlyReport(S, empId, from, to) {
   const emp = S.employees[empId], full = monthMins(S, emp);
   return monthsOf(from, to).map(m => {
     if (from > m.from || to < m.to) return { ...m, skipped: true };
     const es = emp && emp.contractFrom && emp.contractFrom > m.from ? emp.contractFrom : m.from, ee = emp && emp.contractTo && emp.contractTo < m.to ? emp.contractTo : m.to;
     if (es > ee) return { ...m, skipped: true, none: true };
-    const f = daysBetween(es, ee) / daysBetween(m.from, m.to), seuil = Math.round(full * f), h = hours(S, empId, m.from, m.to);
-    return { ...m, worked: h.total, seuil, prorata: f < 1 ? f : null, over: Math.max(0, h.total - seuil) };
+    const f = daysBetween(es, ee) / daysBetween(m.from, m.to), seuil = Math.round(full * f), h = hours(S, empId, m.from, m.to), lv = leaveMins(S, empId, m.from, m.to), worked = h.total - absentOwn(S, empId, m.from, m.to) + lv.mins;
+    return { ...m, worked, leave: lv.mins, leaveDays: lv.days, seuil, prorata: f < 1 ? f : null, over: Math.max(0, worked - seuil) };
   });
 }
 
@@ -763,9 +777,10 @@ function weeklyReport(S, empId, from, to) {
   });
 }
 function recupBalance(S, empId, from, to) {
-  const over = weeklyReport(S, empId, from, to).reduce((s, w) => s + w.over, 0);
+  const weekOver = weeklyReport(S, empId, from, to).reduce((s, w) => s + w.over, 0);
+  const over = monthlyReport(S, empId, from, to).reduce((s, m) => s + (m.over || 0), 0);
   const used = Object.values(S.recups).filter(r => r.empId === empId && r.date >= from && r.date <= to).reduce((s, r) => s + r.mins, 0);
-  return { over, used, balance: over - used };
+  return { over, weekOver, used, balance: over - used };
 }
 
 /* ── 1.10 Candidats pour un créneau ──────────────────────── */
@@ -1030,7 +1045,7 @@ function oldWindow(e) {
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
   hoursDetail, weekendFill, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
-  contractMins, monthMins, monthlyReport, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
+  contractMins, monthMins, monthlyReport, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
 })();
 if (typeof module !== 'undefined') module.exports = PT;
@@ -2280,7 +2295,7 @@ function recapHtml() {
       <td class="num ${r.over ? 'over' : ''}" data-tip="over|${r.e.id}">${r.over ? '+' + PT.fmtH(r.over) : '—'}</td><td class="num ${r.overM ? 'over' : ''}" data-tip="overm|${r.e.id}">${r.nM ? (r.overM ? '+' + PT.fmtH(r.overM) : '—') : '<span class="faint">n/a</span>'}</td><td class="num" data-tip="dues|${r.e.id}">${r.h.dues ? PT.fmtH(r.h.dues) : '—'}</td>
       <td class="num ${r.rb.balance > 0 ? 'pos' : r.rb.balance < 0 ? 'neg' : ''}" data-tip="bal|${r.e.id}">${r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '—'}</td></tr>`).join('')}
     <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.own)}</td><td class="num">${PT.fmtH(tot.taken)}</td><td class="num"><b>${PT.fmtH(tot.total)}</b></td><td class="num over">${tot.over ? '+' + PT.fmtH(tot.over) : '—'}</td><td class="num over">${tot.overM ? '+' + PT.fmtH(tot.overM) : '—'}</td><td class="num">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td></td></tr></tbody></table></div>
-    <p class="small muted" style="margin-top:10px">« Heures réelles » = ses créneaux non remplacés. « Heures en plus » = créneaux pris à d'autres (échanges inclus). « Sup. semaine » = dépassement du seuil hebdomadaire (ex. 35 h), semaine entière lundi→dimanche tous sites confondus. « Sup. mois » = dépassement du seuil mensuel du contrat annualisé (ex. 151,67 h), calculé sur les mois entiers de la période (« n/a » = aucun mois entier dans la période). « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
+    <p class="small muted" style="margin-top:10px">« Heures réelles » = ses créneaux non remplacés. « Heures en plus » = créneaux pris à d'autres (échanges inclus). « Sup. semaine » = dépassement du seuil hebdomadaire (ex. 35 h), semaine entière lundi→dimanche tous sites confondus. « Sup. mois » = dépassement du seuil mensuel du contrat annualisé (ex. 151,67 h), calculé sur les mois entiers de la période (« n/a » = aucun mois entier dans la période) ; chaque jour de congé (lundi→samedi) compte heures/semaine ÷ 6. « Solde récup. » = sup. du mois − récupérations posées. « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
 }
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(V.date || PT.today()), p = d.p; R.preset = p;
@@ -2301,12 +2316,12 @@ ACT.rcDetail = d => {
   const rec = Object.values(S.recups).filter(r => r.empId === e.id && r.date >= R.from && r.date <= R.to).sort((a, b) => a.date.localeCompare(b.date));
   ST.rcEmp = e.id;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
-    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${rb.over ? 'warn' : ''}">Sup. semaine : ${PT.fmtH(rb.over)}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span><span class="chip ${rb.balance > 0 ? 'ok' : rb.balance < 0 ? 'bad' : ''}">Solde : ${PT.fmtHs(rb.balance)}</span></div>
+    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${rb.weekOver ? 'warn' : ''}">Sup. semaine : ${PT.fmtH(rb.weekOver)}</span><span class="chip ${rb.over ? 'warn' : ''}">Sup. mois : ${PT.fmtH(rb.over)}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span><span class="chip ${rb.balance > 0 ? 'ok' : rb.balance < 0 ? 'bad' : ''}">Solde : ${PT.fmtHs(rb.balance)}</span></div>
     <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup.</th></tr></thead><tbody>
     ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b></td><td class="num ${w.over ? 'over' : ''}">${w.over ? '+' + PT.fmtH(w.over) : '—'}</td></tr>`).join('')}</tbody></table>
     <h4 style="margin:16px 0 8px">Mois entiers (contrat annualisé)</h4>
-    <table class="tbl"><thead><tr><th>Mois</th><th class="num">Heures</th><th class="num">Seuil du mois</th><th class="num">Sup. mois</th></tr></thead><tbody>
-    ${PT.monthlyReport(S, e.id, R.from, R.to).filter(m => !m.skipped).map(m => `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num"><b>${PT.fmtH(m.worked)}</b></td><td class="num">${PT.fmtH(m.seuil)}${m.prorata ? ' <span class="muted">(prorata)</span>' : ''}</td><td class="num ${m.over ? 'over' : ''}">${m.over ? '+' + PT.fmtH(m.over) : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Aucun mois entier dans la période choisie.</td></tr>'}</tbody></table>
+    <table class="tbl"><thead><tr><th>Mois</th><th class="num">Heures</th><th class="num">Dont congés</th><th class="num">Seuil du mois</th><th class="num">Sup. mois</th></tr></thead><tbody>
+    ${PT.monthlyReport(S, e.id, R.from, R.to).filter(m => !m.skipped).map(m => `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num"><b>${PT.fmtH(m.worked)}</b></td><td class="num">${m.leave ? PT.fmtH(m.leave) + ' <span class="muted">(' + m.leaveDays + ' j)</span>' : '—'}</td><td class="num">${PT.fmtH(m.seuil)}${m.prorata ? ' <span class="muted">(prorata)</span>' : ''}</td><td class="num ${m.over ? 'over' : ''}">${m.over ? '+' + PT.fmtH(m.over) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Aucun mois entier dans la période choisie.</td></tr>'}</tbody></table>
     <h4 style="margin:16px 0 8px">Récupérations</h4>
     ${rec.map(r => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(r.date)}</b> · ${PT.fmtH(r.mins)} <span class="muted small">${esc(r.note || '')}</span></div><button class="x" data-a="rcDelRecup" data-id="${r.id}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune récupération posée sur la période.</div>'}
     <div class="row wrap" style="margin-top:8px"><input type="date" id="rcr_d" style="width:150px" value="${R.to}"><input type="number" id="rcr_h" style="width:100px" step="0.25" min="0.25" placeholder="Heures"><input id="rcr_n" placeholder="Note (optionnel)" style="flex:1;min-width:120px"><button class="btn" data-a="rcAddRecup">Poser</button></div>
@@ -2680,7 +2695,7 @@ function rcTip(kind, id) {
     t += d.dues.length ? d.dues.map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('') : '';
     t += `<div class="tp-f">Heures de ses shifts faites par d'autres : à lui rendre</div>`;
   } else if (kind === 'bal') {
-    t += ln('Heures sup. gagnées', rb.over) + ln('− Récup posée', rb.used) + `<div class="tp-r tp-sum"><span>Solde à poser</span><span>${H(rb.balance)}</span></div>`;
+    t += ln('Heures sup. du mois gagnées', rb.over) + ln('− Récup posée', rb.used) + `<div class="tp-r tp-sum"><span>Solde à poser</span><span>${H(rb.balance)}</span></div>`;
   }
   return t;
 }
