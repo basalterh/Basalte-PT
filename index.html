@@ -429,6 +429,7 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .flc span{font-size:11px;color:var(--accent);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .flc span{font-size:10.5px}
 .bh2{font-size:11.5px;font-weight:600;opacity:.8}
+.tplg:not(.miss){border-color:rgba(93,217,211,.18);background:rgba(93,217,211,.04);box-shadow:none}
 </style>
 </head>
 <body>
@@ -1526,14 +1527,18 @@ function weekGridHtml(days, per) {
   const axis = Array.from({ length: H + 1 }, (_, i) => `<span style="top:${i * HP}px">${PT.pad(lo + i)}:00</span>`).join('');
   const cols = days.map((d, i) => {
     const bl = per[i];
-    // Une personne = une colonne fixe pour toute la journée (ses shifts s'alignent l'un sous l'autre).
-    // Ordre : cuisiniers à gauche, puis serveurs, puis le reste ; ensuite par nom.
+    // Groupes de shifts qui se chevauchent : la largeur n'est partagée qu'entre les shifts réellement simultanés.
+    // Dans un groupe : cuisiniers à gauche, puis serveurs, puis le reste ; ensuite par nom. Une personne garde la même colonne dans son groupe.
     const rank = b => { const t = PT.norm(blockPoste(b)); return /cuisin|chef|commis|plonge/.test(t) ? 0 : /serv|salle|bar/.test(t) ? 1 : 2; };
-    const who = {};
-    bl.forEach(b => { const w = (who[b.workerId] ||= { id: b.workerId, r: 9, n: PT.norm(b.label), bl: [] }); w.r = Math.min(w.r, rank(b)); w.bl.push(b); });
-    const ppl = Object.values(who).sort((x, y) => x.r - y.r || x.n.localeCompare(y.n)), laneOf = [];   // laneOf[l] = shifts déjà posés dans la colonne l
-    ppl.forEach(w => { let l = laneOf.findIndex(list => !list.some(o => w.bl.some(b => PT.overlap(b.start, b.end, o.start, o.end)))); if (l < 0) { l = laneOf.length; laneOf.push([]); } laneOf[l].push(...w.bl); w.bl.forEach(b => { b.lane = l; }); });
-    bl.forEach(b => { b.cols = Math.max(1, laneOf.length); });
+    const sorted = bl.slice().sort((x, y) => PT.t2m(x.start) - PT.t2m(y.start)), groups = []; let gEnd = -1;
+    sorted.forEach(b => { if (!groups.length || PT.t2m(b.start) >= gEnd) { groups.push([]); gEnd = -1; } groups[groups.length - 1].push(b); gEnd = Math.max(gEnd, PT.t2m(b.end, true)); });
+    groups.forEach(g => {
+      const who = {};
+      g.forEach(b => { const w = (who[b.workerId] ||= { r: 9, n: PT.norm(b.label), bl: [] }); w.r = Math.min(w.r, rank(b)); w.bl.push(b); });
+      const ppl = Object.values(who).sort((x, y) => x.r - y.r || x.n.localeCompare(y.n)), laneOf = [];
+      ppl.forEach(w => { let l = laneOf.findIndex(list => !list.some(o => w.bl.some(b => PT.overlap(b.start, b.end, o.start, o.end)))); if (l < 0) { l = laneOf.length; laneOf.push([]); } laneOf[l].push(...w.bl); w.bl.forEach(b => { b.lane = l; }); });
+      g.forEach(b => { b.cols = Math.max(1, laneOf.length); });
+    });
     const hl = Array.from({ length: H }, (_, k) => `<div class="hl" style="top:${k * HP}px"></div>`).join('');
     ST.gaps = ST.gaps || {}; const gp = {}; PT.gaps(S_(), d, { site: V.site, pole: V.pole }).forEach(x => { gp[x.tplId] = x; ST.gaps[d + '|' + x.tplId] = x; });
     const gl = tplAll.filter(t => !Array.isArray(t.days) || !t.days.length || t.days.includes(PT.dow(d))).sort((a, b) => PT.t2m(a.start) - PT.t2m(b.start)), gend = [];
@@ -1541,7 +1546,7 @@ function weekGridHtml(days, per) {
     gl.forEach(t => { t._n = Math.max(...gl.filter(x => PT.overlap(x.start, x.end, t.start, t.end)).map(x => x._l)) + 1; });
     const ghosts = gl.map(t => {
       const top = PT.t2m(t.start) / 60 * HP - lo * HP, h = (PT.t2m(t.end, true) - PT.t2m(t.start)) / 60 * HP - 2, g = gp[t.id];
-      return `<div class="tplg${g ? ' miss' : ''}"${g ? ` data-a="gapSuggest" data-k="${esc(d + '|' + t.id)}"` : ''} style="top:${top}px;height:${h}px;left:calc(${t._l * 100 / t._n}% + 3px);right:auto;width:calc(${100 / t._n}% - 6px)" title="${esc(t.name)} ${t.start}–${t.end}${g ? ' · il manque ' + (g.min - g.have) + ' pers.' : ' · couvert'}"><span>${esc(t.name)}${showPlace ? ' · ' + esc(placeLabel(t.site, t.pole)) : ''}</span></div>`; }).join('');
+      return `<div class="tplg${g ? ' miss' : ''}"${g ? ` data-a="gapSuggest" data-k="${esc(d + '|' + t.id)}"` : ''} style="top:${top}px;height:${h}px;left:calc(${t._l * 100 / t._n}% + 3px);right:auto;width:calc(${100 / t._n}% - 6px)" title="${esc(t.name)} ${t.start}–${t.end}${g ? ' · il manque ' + (g.min - g.have) + ' pers.' : ' · couvert'}">${g ? `<span>${esc(t.name)}${showPlace ? ' · ' + esc(placeLabel(t.site, t.pole)) : ''}</span>` : ''}</div>`; }).join('');
     return `<div class="wk-col${d === tod ? ' today' : ''}" style="height:${H * HP}px">${hl}${ghosts}${bl.map(b => {
       const top = (PT.t2m(b.start) / 60 - lo) * HP, h = Math.max(24, (PT.t2m(b.end, true) - PT.t2m(b.start)) / 60 * HP - 2);
       const w = 100 / b.cols;
