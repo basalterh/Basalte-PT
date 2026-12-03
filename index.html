@@ -520,9 +520,8 @@ function weekendFill(S, tx, cfg, from, to) {
   for (let k = 0; sat <= to; k++, sat = addDays(sat, 7)) {
     if (sat < from && addDays(sat, 1) < from) continue;
     const dim = addDays(sat, 1);
-    let who = null;
-    for (let o = 0; o < rot.length && !who; o++) { const id = rot[(k + o) % rot.length]; if (S.employees[id].active !== false && (inContract(S, id, sat) || inContract(S, id, dim))) who = id; }
-    if (!who) continue;
+    const who = rot[k % rot.length];   // la rotation ne bouge jamais : si la personne est hors contrat, le week-end reste vide
+    if (S.employees[who].active === false) continue;
     [['sam', sat, cfg.samStart, cfg.samEnd, 's'], ['dim', dim, cfg.dimStart, cfg.dimEnd, 'd']].forEach(([key, date, a, b, c]) => {
       if (cfg[key] === false || date < from || !inContract(S, who, date)) return;
       conflicts += conflictsFor(S, who, date, a, b).length;
@@ -1836,7 +1835,7 @@ function weekendRender() {
     <div class="row wrap"><label class="row"><input type="checkbox" id="wk_sam" ${W.sam ? 'checked' : ''}> Samedi</label><select id="wk_ss" style="width:96px">${timeOpts(W.samStart)}</select>→<select id="wk_se" style="width:96px">${timeOpts(W.samEnd)}</select>
       <label class="row" style="margin-left:12px"><input type="checkbox" id="wk_dim" ${W.dim ? 'checked' : ''}> Dimanche</label><select id="wk_ds" style="width:96px">${timeOpts(W.dimStart)}</select>→<select id="wk_de" style="width:96px">${timeOpts(W.dimEnd)}</select></div>
     <div class="row" style="margin-top:12px"><div class="grow fg"><label class="f">Premier week-end (date)</label><input type="date" id="wk_sd" value="${W.startDate}"></div>
-      <div class="grow fg"><label class="f">Durée</label><div class="small muted" style="padding:12px 0">Sans fin : les week-ends se créent automatiquement. Un CDD n'est plus placé après la fin de son contrat.</div></div></div>
+      <div class="grow fg"><label class="f">Durée</label><div class="small muted" style="padding:12px 0">Sans fin : les week-ends se créent automatiquement. Après la fin d'un CDD, ses week-ends restent vides à combler, sans décaler la rotation.</div></div></div>
     <label class="f">Ordre de rotation</label>
     ${W.rotation.map((id, i) => `<div class="pick"><span class="muted tiny" style="width:16px">${i + 1}</span><span class="dot" style="background:${emp(id) ? emp(id).color : '#999'}"></span><span class="grow">${esc(full(emp(id)))}</span>
       <button class="x" data-a="wkMove" data-i="${i}" data-n="-1">↑</button><button class="x" data-a="wkMove" data-i="${i}" data-n="1">↓</button><button class="x" data-a="wkRm" data-i="${i}">✕</button></div>`).join('')}
