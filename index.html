@@ -1562,7 +1562,7 @@ function weekGridHtml(days, per) {
     return `<div class="wk-col${d === tod ? ' today' : ''}" style="height:${H * HP}px">${hl}${ghosts}${bl.map(b => {
       const top = (PT.t2m(b.start) / 60 - lo) * HP, h = Math.max(24, (PT.t2m(b.end, true) - PT.t2m(b.start)) / 60 * HP - 2);
       const w = 100 / b.cols;
-      return `<div class="blk${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="top:${top}px;height:${h}px;left:calc(${b.lane * w}% + 2px);width:calc(${w}% - 4px);background:${b.color}${b.status === 'nok' ? ';outline:2px dashed #dc2626;outline-offset:-2px;opacity:.8' : ''}">
+      return `<div class="blk${b.status === 'nok' ? ' nokb' : ''}" data-a="openSlot" data-k="${regBlock(b)}" data-tip="blk|${blockKey(b)}" style="top:${top}px;height:${h}px;left:calc(${b.lane * w}% + 2px);width:calc(${w}% - 4px);background:${b.color}${b.status === 'nok' ? ';outline:2px dashed #dc2626;outline-offset:-2px;opacity:.8' : ''}">
         ${blockInner(b, showPlace)}${['ok', 'nok', 'exchange'].includes(b.status) ? `<i class="st ${b.status}"></i>` : ''}</div>`;
     }).join('')}</div>`;
   }).join('');
@@ -2606,7 +2606,18 @@ function pdfRecap(doc, from, to, scope) {
 }
 
 /* ── Infobulles du récap : survol d'un chiffre = d'où il vient ── */
+function blkTip(key) {
+  const b = ST.blocks[key]; if (!b) return '';
+  const S = S_(), o = b.o, src = o.kind === 'extra' ? S.extras[o.extraId] : S.shifts[o.shiftId];
+  const row = (l, v) => `<div class="tp-r"><span>${l}</span><span>${v}</span></div>`;
+  return `<div class="tp-t">${esc(full(b.w))}</div>
+    ${row('Horaire', `<b>${b.start} – ${b.end}</b>`)}${row('Durée', `<b>${PT.fmtH(o.mins)}</b>`)}${row('Lieu', esc(placeLabel(o.site, o.pole)))}${row('Poste', esc(blockPoste(b)))}
+    ${row('Type', o.kind === 'extra' ? 'Shift ponctuel' : 'Shift récurrent')}${src && src.tpl ? row('Shift type', esc(src.tpl)) : ''}
+    ${b.sub ? row('Statut', esc(b.sub)) : ''}${b.conflict ? '<div class="tp-f" style="color:var(--bad)">⚠ Déjà placé·e à cette heure ailleurs</div>' : ''}
+    <div class="tp-f">Touche le shift pour le modifier</div>`;
+}
 function rcTip(kind, id) {
+  if (kind === 'blk') return blkTip(id);
   const S = S_(), R = ST.rc, e = emp(id); if (!e) return '';
   const f = { site: V.site || undefined, pole: V.pole || undefined }, H = n => `<b>${PT.fmtH(n)}</b>`;
   const d = PT.hoursDetail(S, id, R.from, R.to, f), h = PT.hours(S, id, R.from, R.to, f), nm = x => esc(full(emp(x) || { nom: '?', prenom: '' }));
@@ -2644,7 +2655,7 @@ function rcTip(kind, id) {
     const td = ev.target.closest && ev.target.closest('[data-tip]');
     if (!td) { hide(); return; }
     if (tip && tip._td === td) return;
-    hide(); const [k, id] = td.dataset.tip.split('|'); const html = rcTip(k, id); if (!html) return;
+    hide(); const ix = td.dataset.tip.indexOf('|'), k = td.dataset.tip.slice(0, ix), id = td.dataset.tip.slice(ix + 1); const html = rcTip(k, id); if (!html) return;
     tip = document.createElement('div'); tip.className = 'rctip'; tip.innerHTML = html; tip._td = td; document.body.appendChild(tip);
     const r = td.getBoundingClientRect(), w = tip.offsetWidth, hh = tip.offsetHeight;
     tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
