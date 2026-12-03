@@ -83,7 +83,7 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .side-f{border-top:1px solid var(--line);padding:10px 14px;font-size:11px;color:var(--muted)}
 
 /* ── Planning : semaine (grille horaire) ── */
-.wk{display:grid;grid-template-columns:74px repeat(7,minmax(0,1fr));min-width:760px}
+.wk{display:grid;grid-template-columns:48px repeat(7,minmax(0,1fr));min-width:760px}
 .wk-h{position:sticky;top:0;z-index:5;background:var(--bg)}
 .wk-day{padding:8px 6px;text-align:center;border-left:1px solid var(--line);background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4}
 .wk-day .d{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
@@ -1447,7 +1447,9 @@ const regBlock = b => { const k = blockKey(b); ST.blocks[k] = b; return k; };
 
 // Rappel des filtres actifs (case en haut à gauche) : « BE1 » / « Accueil »
 function filterCell() {
-  return `<div class="flc"><b>${V.site ? esc(V.site) : 'Toutes salles'}</b><span>${V.pole ? esc(poleLabel(V.pole)) : 'Tous pôles'}</span></div>`;
+  const ab = t => t.length <= 6 ? t : t.slice(0, 4) + '.';
+  const full = `${V.site || 'Toutes salles'} · ${V.pole ? poleLabel(V.pole) : 'Tous pôles'}`;
+  return `<div class="flc" title="${esc(full)}"><b>${V.site ? esc(V.site) : 'Salles'}</b><span>${V.pole ? esc(ab(poleLabel(V.pole))) : 'Pôles'}</span></div>`;
 }
 function blockInner(b, showPlace) {
   return `<div class="t">${b.start}–${b.end}${b.conflict ? ' ⚠' : ''} <span class="bh">· ${PT.fmtH(b.o.mins)}</span></div><div class="n">${esc(b.label)}</div>
