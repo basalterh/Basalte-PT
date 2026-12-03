@@ -1985,14 +1985,15 @@ function rhDiffs(r, pe) {
   return RHF.filter(k => (k === 'nom' || k === 'prenom') ? PT.norm(f[k]) !== PT.norm(pe[k]) : (f[k] || null) !== (pe[k] || null)).map(k => ({ k, rh: f[k], pt: pe[k] == null ? null : pe[k] }));
 }
 function rhPlan(R) {
-  const S = S_(), today = PT.today(), cutoff = PT.addDays(today, -62), pts = Object.values(S.employees), byRh = {};
+  const S = S_(), today = PT.today(), cutoff = today, pts = Object.values(S.employees), byRh = {};
   pts.forEach(e => { if (e.rhId) byRh[e.rhId] = e; });
   const people = [];
   R.emps.forEach(r => {
     const lk = byRh[r.id];
     if (lk) { const d = rhDiffs(r, lk); if (d.length) people.push({ kind: 'linked', r, pe: lk, diffs: d }); return; }
     const m = pts.find(e => !e.rhId && PT.norm(e.nom) === PT.norm(r.nom) && PT.norm(e.prenom) === PT.norm(r.prenom));
-    people.push(m ? { kind: 'match', r, pe: m, diffs: rhDiffs(r, m) } : { kind: 'new', r, diffs: [] });
+    if (m) people.push({ kind: 'match', r, pe: m, diffs: rhDiffs(r, m) });
+    else if (!(r.sortie && r.sortie < today)) people.push({ kind: 'new', r, diffs: [] });   // sortis depuis longtemps : non proposés
   });
   const known = new Set(people.map(p => p.r.id)); R.emps.forEach(r => { if (byRh[r.id]) known.add(r.id); });
   const nameOf = id => { const r = R.emps.find(x => x.id === id); return r ? `${r.nom} ${r.prenom}` : '?'; };
@@ -2013,7 +2014,7 @@ const RH_TABS = [['new', 'Nouvelles personnes'], ['match', 'Rapprochements'], ['
 const rhTabOf = p => p.kind === 'new' ? 'new' : 'match';
 function rhInit(plan) {
   const today = PT.today(); ST.rhSel = {}; ST.rhF = {}; ST.rhPole = {}; ST.rhTab = ST.rhTab || 'new';
-  plan.people.forEach(p => { ST.rhSel['p' + p.r.id] = p.kind === 'new' ? !(p.r.sortie && p.r.sortie < today) : true; if (p.kind === 'new') ST.rhPole[p.r.id] = rhPoleGuess(p.r); });
+  plan.people.forEach(p => { ST.rhSel['p' + p.r.id] = true; if (p.kind === 'new') ST.rhPole[p.r.id] = rhPoleGuess(p.r); });
   plan.conges.forEach((x, i) => { ST.rhSel['c' + i] = true; });
 }
 const rhItems = (plan, tab) => tab === 'cg' ? plan.conges.map((x, i) => 'c' + i) : plan.people.filter(p => rhTabOf(p) === tab).map(p => 'p' + p.r.id);
@@ -2041,8 +2042,8 @@ function rhBodyHtml(plan) {
     list = plan.people.filter(p => rhTabOf(p) === tab).map(p => {
       const r = p.r, nm = esc(`${r.nom} ${r.prenom}`), key = 'p' + r.id, on = ST.rhSel[key], chips = `${r.contrat ? `<span class="chip">${esc(r.contrat)}</span>` : ''}<span class="small muted">${rhDates(r)}</span>`;
       if (p.kind === 'new') {
-        const out = r.sortie && r.sortie < today;
-        return `<div class="card rh-p"><div class="rh-hd"><b>${nm}</b>${chips}${out ? '<span class="chip warn">Déjà sorti·e</span>' : ''}</div>
+        const soon = r.entree && r.entree > today;
+        return `<div class="card rh-p"><div class="rh-hd"><b>${nm}</b>${chips}${soon ? `<span class="chip ok">Arrive le ${rhD(r.entree)}</span>` : ''}</div>
           <div class="row wrap rh-sub"><span class="small muted">Sites : ${esc(rhSiteList(S_RH, r).join(', ') || 'à choisir dans la fiche')}</span><span class="grow"></span><span class="small muted">Pôle</span>${poleSel(r.id, ST.rhPole[r.id])}</div>
           <div class="rh-act">${rhToggle(key, 'Synchroniser', 'Ne pas synchroniser')}</div></div>`;
       }
