@@ -441,6 +441,9 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .bk-s{font-size:8.5px;opacity:.75}
 .bk-p{font-size:9.5px;opacity:.7;margin-top:1px;line-height:1.25}
 .bk-h{font-weight:800;font-size:10px;margin-top:1px}
+
+.fpb{position:relative}
+.fpn{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#06201f;font:700 10px/16px inherit;font-style:normal;text-align:center;padding:0 3px}
 </style>
 </head>
 <body>
@@ -636,8 +639,8 @@ function dayBlocks(S, date, f = {}) {
   Object.values(S.employees).forEach(e => {
     if (e.active === false) return;
     occurrences(S, e.id, date).forEach(o => {
-      if (f.site && o.site !== f.site) return;
-      if (f.pole && o.pole !== f.pole) return;
+      if (!fMatch(f.site, o.site)) return;
+      if (!fMatch(f.pole, o.pole)) return;
       if (f.empIds && !f.empIds.includes(e.id)) return;
       out.push(o);
     });
@@ -648,6 +651,8 @@ function dayBlocks(S, date, f = {}) {
 /* ── 1.7b Minimum de personnes par shift type ── */
 // Un shift type exige `min` personnes (par défaut 1, sauf pôle Événement). Est comptée toute personne présente
 // (non absente, remplaçant compris) sur le même site+pôle dont le créneau recouvre au moins la moitié de la plage.
+// Filtre multiple : un tableau (vide = tout), ou une valeur simple
+const fMatch = (f, v) => !f || (Array.isArray(f) ? !f.length || f.includes(v) : f === v);
 const tplMin = t => (t.min !== undefined && t.min !== null) ? +t.min : (t.pole === 'EVENEMENT' ? 0 : 1);
 function gaps(S, date, f = {}) {
   const tpls = Object.values((S.settings && S.settings.templates) || {}), out = [];
@@ -656,7 +661,7 @@ function gaps(S, date, f = {}) {
   tpls.forEach(t => {
     const min = tplMin(t); if (!min) return;
     if (Array.isArray(t.days) && t.days.length && !t.days.includes(dow(date))) return;
-    if (f.site && t.site !== f.site) return; if (f.pole && t.pole !== f.pole) return;
+    if (!fMatch(f.site, t.site)) return; if (!fMatch(f.pole, t.pole)) return;
     const ta = t2m(t.start), tb = t2m(t.end, true), T = tb - ta; if (T <= 0) return;
     const have = blocks.filter(o => o.site === t.site && o.pole === t.pole && o.status !== 'nok' &&
       (Math.min(t2m(o.end, true), tb) - Math.max(t2m(o.start), ta)) * 2 >= T).length;
@@ -686,16 +691,16 @@ function hours(S, empId, from, to, f = {}) {
   const ix = idx(S);
   rangeDays(from, to).forEach(date => {
     occurrences(S, empId, date).forEach(o => {
-      if (f.site && o.site !== f.site) return;
-      if (f.pole && o.pole !== f.pole) return;
+      if (!fMatch(f.site, o.site)) return;
+      if (!fMatch(f.pole, o.pole)) return;
       if (!o.cover) own += o.mins;
       else if (!o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole)) dues += o.mins;
     });
   });
   (ix.coversByCoverer[empId] || []).forEach(c => {
     if (c.date < from || c.date > to) return;
-    if (f.site && c.site !== f.site) return;
-    if (f.pole && c.pole !== f.pole) return;
+    if (!fMatch(f.site, c.site)) return;
+    if (!fMatch(f.pole, c.pole)) return;
     const m = dur(c.start, c.end);
     taken += m;
     if (!c.exchangeId) sup += m;
@@ -708,8 +713,8 @@ function hoursDetail(S, empId, from, to, f = {}) {
   const ix = idx(S);
   rangeDays(from, to).forEach(date => {
     occurrences(S, empId, date).forEach(o => {
-      if (f.site && o.site !== f.site) return;
-      if (f.pole && o.pole !== f.pole) return;
+      if (!fMatch(f.site, o.site)) return;
+      if (!fMatch(f.pole, o.pole)) return;
       if (!o.cover) { const k = `${o.site}|${o.pole}`; (own[k] ||= { site: o.site, pole: o.pole, mins: 0, n: 0 }); own[k].mins += o.mins; own[k].n++; }
       else {
         const k = o.cover.coverId; (covered[k] ||= { id: k, mins: 0, n: 0 }); covered[k].mins += o.mins; covered[k].n++;
@@ -719,8 +724,8 @@ function hoursDetail(S, empId, from, to, f = {}) {
   });
   (ix.coversByCoverer[empId] || []).forEach(c => {
     if (c.date < from || c.date > to) return;
-    if (f.site && c.site !== f.site) return;
-    if (f.pole && c.pole !== f.pole) return;
+    if (!fMatch(f.site, c.site)) return;
+    if (!fMatch(f.pole, c.pole)) return;
     const k = c.empId + (c.exchangeId ? '|x' : ''); (taken[k] ||= { id: c.empId, exchange: !!c.exchangeId, mins: 0, n: 0 });
     taken[k].mins += dur(c.start, c.end); taken[k].n++;
   });
@@ -1008,7 +1013,7 @@ function oldWindow(e) {
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
   hoursDetail, weekendFill, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
-  emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
+  fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
 })();
@@ -1186,7 +1191,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S_ = () => Store.S;
 const isMobile = () => window.matchMedia('(max-width:860px)').matches;
-const V = { wkMode: 'auto', wkDay: 'all', view: 'week', date: PT.today(), site: '', pole: '', empId: '', menu: false, side: false };
+const V = { wkMode: 'auto', wkDay: 'all', view: 'week', date: PT.today(), site: [], pole: [], empId: '', menu: false, side: false };
 const ACT = {};          // actions déclenchées par data-a="nom"
 const ST = {};           // états temporaires des fenêtres
 
@@ -1206,8 +1211,8 @@ const empOpts = (sel, list) => optList((list || sortedEmps()).map(e => [e.id, fu
 const timeOpts = sel => { const o = []; for (let m = 0; m < 1440; m += 15) o.push(`${PT.pad(Math.floor(m / 60))}:${PT.pad(m % 60)}`); o.push('24:00'); return o.map(t => `<option${t === sel ? ' selected' : ''}>${t}</option>`).join(''); };
 const sortedEmps = () => Object.values(S_().employees).sort((a, b) => PT.norm(full(a)).localeCompare(PT.norm(full(b))));
 function visibleEmps() {
-  return sortedEmps().filter(e => e.active !== false && (!V.site && !V.pole ||
-    (e.memberships || []).some(m => (!V.site || m.site === V.site) && (!V.pole || m.pole === V.pole))));
+  return sortedEmps().filter(e => e.active !== false && (!V.site.length && !V.pole.length ||
+    (e.memberships || []).some(m => PT.fMatch(V.site, m.site) && PT.fMatch(V.pole, m.pole))));
 }
 // Personnes dont le contrat commence ou se termine dans les jours affichés (une partie des jours est hors contrat)
 const edgeEmps = days => visibleEmps().filter(e => (e.contractFrom || e.contractTo) && days.some(d => !PT.inContract(S_(), e.id, d)) && days.some(d => PT.inContract(S_(), e.id, d)));
@@ -1294,7 +1299,7 @@ function viewLabel() {
 /* ── Structure générale ── */
 // Les filtres (salle, pôle, vue) sont mémorisés : ils survivent à un rechargement de la page
 const VKEEP = ['site', 'pole', 'view', 'wkMode'];
-try { const sv = JSON.parse(localStorage.getItem('pt2_view') || '{}'); VKEEP.forEach(k => { if (typeof sv[k] === 'string') V[k] = sv[k]; }); } catch (e) { }
+try { const sv = JSON.parse(localStorage.getItem('pt2_view') || '{}'); VKEEP.forEach(k => { if (typeof sv[k] === 'string' || Array.isArray(sv[k])) V[k] = (k === 'site' || k === 'pole') ? [].concat(sv[k] || []).filter(Boolean) : sv[k]; }); } catch (e) { }
 function render() {
   const root = $('#app'); if (!root) return;
   try { localStorage.setItem('pt2_view', JSON.stringify(Object.fromEntries(VKEEP.map(k => [k, V[k]])))); } catch (e) { }
@@ -1311,8 +1316,8 @@ function render() {
     <button class="btn icon today" data-a="nav" data-n="0" title="Aujourd'hui" aria-label="Aujourd'hui">${ICON_TODAY}</button>`}
     <div class="spacer"></div>
     ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}</button>` : ''}
-    <button class="btn icon${V.site ? ' act' : ''}" data-a="toggleFp" data-k="site" aria-label="Salle" title="Salle${V.site ? ' : ' + V.site : ''}">${ICON_SITE}</button>
-    <button class="btn icon${V.pole ? ' act' : ''}" data-a="toggleFp" data-k="pole" aria-label="Pôle" title="Pôle">${ICON_POLE}</button>
+    <button class="btn icon fpb${V.site.length ? ' act' : ''}" data-a="toggleFp" data-k="site" aria-label="Salle" title="Salle${V.site.length ? ' : ' + V.site.join(' + ') : ''}">${ICON_SITE}${V.site.length > 1 ? `<i class="fpn">${V.site.length}</i>` : ''}</button>
+    <button class="btn icon fpb${V.pole.length ? ' act' : ''}" data-a="toggleFp" data-k="pole" aria-label="Pôle" title="Pôle${V.pole.length ? ' : ' + V.pole.map(poleLabel).join(' + ') : ''}">${ICON_POLE}${V.pole.length > 1 ? `<i class="fpn">${V.pole.length}</i>` : ''}</button>
     ${V.fp ? fpHtml() : ''}
   </header>
   <aside class="side${V.side ? ' open' : ''}">
@@ -1376,15 +1381,19 @@ function vmHtml() {
   return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}</div>`;
 }
 function fpHtml() {
-  const k = V.fp, cur = V[k];
-  const items = k === 'site' ? [['', 'Toutes les salles', 'BE1 · BE2 · BE3']].concat(PT.SITES.map(x => [x, x, ''])) : [['', 'Tous les pôles', '']].concat(PT.POLES.map(x => [x, poleLabel(x), '']));
-  return `<div class="menu fpop"><div class="fp-t">${k === 'site' ? 'Salle' : 'Pôle'}</div>
-    ${items.map(([v, l, h]) => `<button class="fp-i${cur === v ? ' on' : ''}" data-a="fpPick" data-k="${k}" data-v="${v}"><span class="fp-c">${cur === v ? '✓' : ''}</span><span class="fp-l">${esc(l)}${h ? `<small>${h}</small>` : ''}</span></button>`).join('')}
-    ${V.empId ? `<button class="btn sm" style="margin-top:8px;width:100%;justify-content:center" data-a="focusEmp" data-id="">Voir tout le monde</button>` : ''}</div>`;
+  const k = V.fp, cur = V[k], all = k === 'site' ? PT.SITES : PT.POLES, lab = x => k === 'site' ? x : poleLabel(x);
+  const row = (v, l, on, h = '') => `<button class="fp-i${on ? ' on' : ''}" data-a="fpPick" data-k="${k}" data-v="${v}"><span class="fp-c">${on ? '✓' : ''}</span><span class="fp-l">${esc(l)}${h ? `<small>${h}</small>` : ''}</span></button>`;
+  return `<div class="menu fpop"><div class="fp-t">${k === 'site' ? 'Salles' : 'Pôles'} <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:600">· coche une ou plusieurs</span></div>
+    ${row('', k === 'site' ? 'Toutes les salles' : 'Tous les pôles', !cur.length)}
+    ${all.map(x => row(x, lab(x), cur.includes(x))).join('')}
+    ${V.empId ? `<button class="btn sm" style="margin-top:8px;width:100%;justify-content:center" data-a="focusEmp" data-id="">Voir tout le monde</button>` : ''}
+    <button class="btn sm pri" style="margin-top:8px;width:100%;justify-content:center" data-a="fpClose">OK</button></div>`;
 }
-ACT.fpPick = d => { V[d.k] = d.v; V.fp = false; render(); };
+// Cases à cocher : le menu reste ouvert pour pouvoir en cocher plusieurs ; « Toutes » remet à zéro
+ACT.fpPick = d => { if (!d.v) V[d.k] = []; else { const c = V[d.k]; V[d.k] = c.includes(d.v) ? c.filter(x => x !== d.v) : [...c, d.v]; } render(); };
+ACT.fpClose = () => { V.fp = false; render(); };
 ACT.toggleFp = d => { V.fp = V.fp === d.k ? false : d.k; V.menu = false; V.vm = false; render(); };
-ACT.clearFilters = d => { if (d && d.k) V[d.k] = ''; else { V.site = ''; V.pole = ''; } V.fp = false; render(); };
+ACT.clearFilters = d => { if (d && d.k) V[d.k] = []; else { V.site = []; V.pole = []; } V.fp = false; render(); };
 ACT.vmPick = d => {
   V.vm = false;
   if (d.k === 'month') V.view = d.k;
@@ -1430,7 +1439,7 @@ ACT.closeModal = (d, t) => t.closest('.ov').remove();
 ACT.toggleMenu = () => { V.menu = !V.menu; V.vm = false; V.fp = false; render(); };
 ACT.toggleSide = () => { V.side = !V.side; V.menu = V.vm = V.fp = false; render(); };
 ACT.view = d => { V.view = d.v; V.menu = V.vm = V.fp = false; render(); };
-ACT.filter = (d, t) => { V[d.k] = t.value; render(); };
+ACT.filter = (d, t) => { V[d.k] = t.value ? [t.value] : []; render(); };
 ACT.focusEmp = d => { V.empId = V.empId === d.id ? '' : d.id; if (isMobile()) V.side = false; render(); };
 ACT.nav = d => {
   const n = +d.n;
@@ -1461,8 +1470,9 @@ const regBlock = b => { const k = blockKey(b); ST.blocks[k] = b; return k; };
 // Rappel des filtres actifs (case en haut à gauche) : « BE1 » / « Accueil »
 function filterCell() {
   const ab = t => t.length <= 6 ? t : t.slice(0, 4) + '.';
-  const full = `${V.site || 'Toutes salles'} · ${V.pole ? poleLabel(V.pole) : 'Tous pôles'}`;
-  return `<div class="flc" title="${esc(full)}"><b>${V.site ? esc(V.site) : 'Salles'}</b><span>${V.pole ? esc(ab(poleLabel(V.pole))) : 'Pôles'}</span></div>`;
+  const sl = V.site.length ? V.site.join(' + ') : 'Toutes salles', pl = V.pole.length ? V.pole.map(poleLabel).join(' + ') : 'Tous pôles';
+  const sh = V.site.length ? (V.site.length > 1 ? V.site.length + ' salles' : V.site[0]) : 'Salles', ph = V.pole.length ? (V.pole.length > 1 ? V.pole.length + ' pôles' : ab(poleLabel(V.pole[0]))) : 'Pôles';
+  return `<div class="flc" title="${esc(sl + ' · ' + pl)}"><b>${esc(sh)}</b><span>${esc(ph)}</span></div>`;
 }
 // Poste occupé : le poste de la fiche pour ce site/pôle (ex. Serveur), à défaut le nom du pôle
 const blockPoste = b => { const S = S_(), src = b.o.kind === 'extra' ? S.extras[b.o.extraId] : S.shifts[b.o.shiftId]; if (src && src.poste) return src.poste;
@@ -1499,7 +1509,7 @@ function weekLineHtml(days, per) {
   const tod = PT.today();
   let lo = 8, hi = 22;
   per.flat().forEach(b => { lo = Math.min(lo, Math.floor(PT.t2m(b.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(b.end, true) / 60)); });
-  const H = hi - lo, W = H * 60, showPlace = !V.site || !V.pole;
+  const H = hi - lo, W = H * 60, showPlace = V.site.length !== 1 || V.pole.length !== 1;
   const sel = V.wkDay === 'all' ? days : [days.includes(V.wkDay) ? V.wkDay : (days.includes(V.date) ? V.date : days[0])];
   const hdr = `<div class="ln-h"><div class="ln-n">${filterCell()}</div><div class="ln-t" style="min-width:${H * 54}px">${Array.from({ length: H }, (_, i) => `<span style="left:${i / H * 100}%;width:${100 / H}%">${PT.pad(lo + i)}h</span>`).join('')}</div></div>`;
   const sections = sel.map(d => {
@@ -1522,7 +1532,7 @@ function weekTeamHtml(days, per) {
   per.forEach((bl, i) => bl.forEach(b => { (by[b.workerId] ||= Array.from({ length: 7 }, () => []))[i].push(b); }));
   edgeEmps(days).forEach(e => { if (!by[e.id]) by[e.id] = Array.from({ length: 7 }, () => []); });
   const ids = Object.keys(by).sort((a, b) => PT.norm(full(emp(a))).localeCompare(PT.norm(full(emp(b)))));
-  const showPlace = !V.site || !V.pole;
+  const showPlace = V.site.length !== 1 || V.pole.length !== 1;
   const head = days.map((d, i) => `<th class="${d === tod ? 'tdy' : ''}">${PT.DAYS3[i]} ${PT.pdate(d).getDate()} <button class="add" data-a="addSlot" data-d="${d}" aria-label="Ajouter">+</button></th>`).join('');
   const rows = ids.map(id => { const e = emp(id), cols = by[id]; let tot = 0;
     const tds = cols.map((c, di) => !PT.inContract(S_(), id, days[di]) ? '<td class="hc">hors contrat</td>' : `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s"><span class="pl">${esc(showPlace ? b.place : '')}</span>${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
@@ -1533,9 +1543,9 @@ function weekGridHtml(days, per) {
   const mon = days[0], tod = PT.today();
   let lo = 8, hi = 20;
   per.flat().forEach(b => { lo = Math.min(lo, Math.floor(PT.t2m(b.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(b.end, true) / 60)); });
-  const tplAll = (!V.site && !V.pole) ? [] : Object.values(S_().settings.templates || {}).filter(t => (!V.site || t.site === V.site) && (!V.pole || t.pole === V.pole) && PT.t2m(t.end, true) > PT.t2m(t.start));
+  const tplAll = (!V.site.length && !V.pole.length) ? [] : Object.values(S_().settings.templates || {}).filter(t => PT.fMatch(V.site, t.site) && PT.fMatch(V.pole, t.pole) && PT.t2m(t.end, true) > PT.t2m(t.start));
   tplAll.forEach(t => { lo = Math.min(lo, Math.floor(PT.t2m(t.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(t.end, true) / 60)); });
-  const H = hi - lo, HP = 46, showPlace = !V.site || !V.pole;
+  const H = hi - lo, HP = 46, showPlace = V.site.length !== 1 || V.pole.length !== 1;
   const axis = Array.from({ length: H + 1 }, (_, i) => `<span style="top:${i * HP}px">${PT.pad(lo + i)}:00</span>`).join('');
   const cols = days.map((d, i) => {
     const bl = per[i];
@@ -1758,7 +1768,7 @@ ACT.addSlot = d => {
   const e0 = (V.empId && emp(V.empId)) || visibleEmps()[0];
   if (!e0) return toast('Crée d\'abord une fiche employé');
   const m0 = (e0.memberships || [])[0] || {};
-  const s0 = V.site || m0.site || 'BE1', p0 = V.pole || m0.pole || 'ACCUEIL';
+  const s0 = m0.site || 'BE1', p0 = m0.pole || 'ACCUEIL';
   const pk = (k, vals, cur, lab) => `<input type="hidden" id="as_${k}" value="${cur}"><div class="pks">${vals.map(v => `<button type="button" class="pk${v === cur ? ' on' : ''}" data-a="asPick" data-k="${k}" data-v="${v}">${esc(lab(v))}</button>`).join('')}</div>`;
   const el = openModal({ title: `Ajouter un shift`, cls: 'shiftmd', body: `
     <div class="fg"><label class="f">Personne</label><select id="as_e">${empOpts(e0.id, sortedEmps().filter(x => x.active !== false))}</select></div>
@@ -1800,7 +1810,7 @@ ACT.addSlotSave = async () => {
 /* ── Fiche employé ── */
 ACT.newEmp = () => {
   const used = new Set(Object.values(S_().employees).map(e => e.color));
-  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractFrom: '', contractTo: '', contrat: '', rhId: null, memberships: [{ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
+  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractFrom: '', contractTo: '', contrat: '', rhId: null, memberships: [{ site: 'BE1', pole: 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
 };
 ACT.editEmp = (d, t, ev) => {
   ev && ev.stopPropagation();
@@ -1882,7 +1892,7 @@ function empRender() {
 }
 ACT.empTab = d => { empSync(); ST.empTab = d.t; empRender(); };
 ACT.empColor = d => { empSync(); ST.emp.color = d.c; empRender(); };
-ACT.empAddMs = () => { empSync(); ST.emp.memberships.push({ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }); empRender(); };
+ACT.empAddMs = () => { empSync(); ST.emp.memberships.push({ site: 'BE1', pole: 'ACCUEIL', poste: '' }); empRender(); };
 ACT.empRmMs = d => { empSync(); ST.emp.memberships.splice(+d.i, 1); empRender(); };
 ACT.empTplPick = (d, t) => { const tp = (S_().settings.templates || {})[t.value]; if (!tp) return; ST.tplSel = tp.id; $$('.tp-d', ST.empEl).forEach(c => { c.checked = !tp.days || !tp.days.length || tp.days.includes(+c.value); }); };
 ACT.empApplyTpl = () => {
@@ -1943,7 +1953,7 @@ ACT.empDelete = async () => {
 /* ── Rotation week-end ── */
 ACT.openWeekend = () => {
   V.menu = false; render();
-  const site = V.site || 'BE1', pole = V.pole || 'ACCUEIL';
+  const site = V.site[0] || 'BE1', pole = V.pole[0] || 'ACCUEIL';
   ST.wk = { site, pole }; loadWeekend();
   ST.wkEl = openModal({ title: 'Rotation week-end', body: '', cls: 'lg' }); weekendRender();
 };
@@ -2166,7 +2176,7 @@ ACT.rhApply = () => {
       if (!ST.rhSel['p' + p.r.id]) return; const r = p.r, f = rhFields(r);
       if (p.kind === 'new') {
         const id = PT.uid('p'), pole = ST.rhPole[r.id], sites = rhSiteList(R, r), post = (_arr(r.fonctions)[0] || {}).label || '';
-        tx.put('employees', id, { nom: f.nom, prenom: f.prenom, color: nextColor(), active: true, memberships: (sites.length ? sites : [V.site || 'BE1']).map(site => ({ site, pole, poste: post })),
+        tx.put('employees', id, { nom: f.nom, prenom: f.prenom, color: nextColor(), active: true, memberships: (sites.length ? sites : ['BE1']).map(site => ({ site, pole, poste: post })),
           contractWeekMins: f.contractWeekMins, contractFrom: f.contractFrom, contractTo: f.contractTo, contrat: f.contrat, rhId: r.id });
         map[r.id] = id; nP++; return;
       }
@@ -2221,7 +2231,7 @@ ACT.rhFindPick = d => {
   const f = rhFields(r), used = new Set(Object.values(S.employees).map(e => e.color)), sites = rhSiteList(R, r), pole = rhPoleGuess(r), post = (_arr(r.fonctions)[0] || {}).label || '';
   openEmp({ id: null, nom: f.nom, prenom: f.prenom, color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: f.contractWeekMins ? f.contractWeekMins / 60 : '',
     contractFrom: f.contractFrom || '', contractTo: f.contractTo || '', contrat: f.contrat || '', rhId: r.id,
-    memberships: (sites.length ? sites : [V.site || 'BE1']).map(site => ({ site, pole, poste: post })), shifts: [], absences: [] });
+    memberships: (sites.length ? sites : ['BE1']).map(site => ({ site, pole, poste: post })), shifts: [], absences: [] });
 };
 
 /* ═══════════════════════════════════════════════════════════
@@ -2231,7 +2241,7 @@ ACT.rhFindPick = d => {
 /* ── Récapitulatif ── */
 ST.rc = (() => { const x = PT.pdate(PT.today()); return { preset: 'month', from: PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), to: PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)) }; })();
 function rcRows() {
-  const S = S_(), { from, to } = ST.rc, f = { site: V.site || undefined, pole: V.pole || undefined };
+  const S = S_(), { from, to } = ST.rc, f = { site: V.site.length ? V.site : undefined, pole: V.pole.length ? V.pole : undefined };
   const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps();
   return list.map(e => {
     const h = PT.hours(S, e.id, from, to, f), wr = PT.weeklyReport(S, e.id, from, to), rb = PT.recupBalance(S, e.id, from, to);
@@ -2410,7 +2420,7 @@ ACT.openHistory = async () => {
 ACT.openSettings = () => {
   V.menu = false; render();
   ST.tplDraft = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.start).localeCompare(b.site + b.pole + b.start)).map(t => ({ ...t }));
-  ST.tplOpen = -1; ST.tplTab = V.site || 'BE1'; ST.setNew = []; ST.setDel = [];
+  ST.tplOpen = -1; ST.tplTab = V.site[0] || 'BE1'; ST.setNew = []; ST.setDel = [];
   ST.setEl = openModal({ title: 'Réglages', cls: 'lg', body: '', foot: '<button class="btn pri" data-a="saveSettings">Enregistrer</button>' });
   settingsRender();
 };
@@ -2426,7 +2436,7 @@ function settingsRender() {
     <h4 style="margin-bottom:8px">Shifts types</h4>
     <p class="small muted" style="margin-bottom:10px">Les horaires qui reviennent chaque semaine, par salle et par pôle. Un même nom peut exister avec des horaires différents selon les jours (ex. « Soir » Lun–Ven et « Soir » Sam–Dim). Dans la fiche d\'une personne, tu choisis un shift type et les jours. Modifier un shift type ne change <b>pas</b> les créneaux déjà attribués. « Min. » = nombre de personnes à avoir au minimum (sinon alerte dans Mois).</p>
     ${(() => {
-      const tab = ST.tplTab || V.site || 'BE1', open = ST.tplOpen;
+      const tab = ST.tplTab || V.site[0] || 'BE1', open = ST.tplOpen;
       const cnt = si => ST.tplDraft.filter(t => t.site === si).length;
       const tabs = `<div class="seg tptabs">${PT.SITES.map(si => `<button class="${si === tab ? 'on' : ''}" data-a="tplTab" data-s="${si}">${si}${cnt(si) ? `<em>${cnt(si)}</em>` : ''}</button>`).join('')}</div>`;
       const secs = PT.POLES.map(po => {
@@ -2525,7 +2535,7 @@ ACT.openPrint = d => {
   ST.prEl = openModal({ title: 'Imprimer / PDF', body: `
     <div class="fg"><label class="f">Document</label><select id="pr_t"><option value="plan"${type === 'plan' ? ' selected' : ''}>Planning (une page par semaine)</option><option value="recap"${type === 'recap' ? ' selected' : ''}>Récapitulatif des heures</option></select></div>
     <div class="row"><div class="grow fg"><label class="f">Du</label><input type="date" id="pr_a" value="${type === 'recap' ? ST.rc.from : mon}"></div><div class="grow fg"><label class="f">Au</label><input type="date" id="pr_b" value="${type === 'recap' ? ST.rc.to : PT.addDays(mon, 6)}"></div></div>
-    <div class="info-box">Filtres actuels : ${V.site || 'tous les sites'} · ${V.pole ? poleLabel(V.pole) : 'tous les pôles'}${V.empId ? ' · ' + esc(full(emp(V.empId))) : ''}. Pour changer, ferme cette fenêtre et utilise les filtres à gauche.</div>`,
+    <div class="info-box">Filtres actuels : ${V.site.length ? V.site.join(' + ') : 'tous les sites'} · ${V.pole.length ? V.pole.map(poleLabel).join(' + ') : 'tous les pôles'}${V.empId ? ' · ' + esc(full(emp(V.empId))) : ''}. Pour changer, ferme cette fenêtre et utilise les filtres à gauche.</div>`,
     foot: '<button class="btn pri" data-a="prGo">Générer le PDF</button>' });
 };
 function loadJsPdf() {
@@ -2540,7 +2550,7 @@ ACT.prGo = async () => {
   if (!a || !b || b < a) return toast('Période invalide');
   try {
     const J = await loadJsPdf(), doc = new J({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    const scope = `${V.site || 'Tous les sites'} · ${V.pole ? poleLabel(V.pole) : 'tous les pôles'}`;
+    const scope = `${V.site.length ? V.site.join(' + ') : 'Tous les sites'} · ${V.pole.length ? V.pole.map(poleLabel).join(' + ') : 'tous les pôles'}`;
     if (t === 'plan') pdfPlan(doc, a, b, scope); else pdfRecap(doc, a, b, scope);
     doc.save(`basalte-pt_${t}_${a}_${b}.pdf`); el.remove();
   } catch (e) { toast(e.message, 5000); }
@@ -2580,8 +2590,8 @@ function pdfPlan(doc, from, to, scope) {
         doc.line(cx, y, cx, y + h);
         c.forEach(b => { tot += PT.dur(b.start, b.end); doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(b.status === 'nok' ? 200 : 0, 0, 0);
           doc.text(`${b.start}-${b.end}`, cx + 1.5, ly); ly += 3.4;
-          if (b.sub || !V.site || !V.pole) { doc.setFont('helvetica', 'normal'); doc.setFontSize(6.3); doc.setTextColor(90);
-            doc.text(pdfTxt(`${!V.site || !V.pole ? b.o.site + ' ' + poleLabel(b.o.pole).slice(0, 5) : ''}${b.sub ? ' ' + b.sub : ''}`.trim()), cx + 1.5, ly); ly += 3; doc.setTextColor(0); } });
+          if (b.sub || V.site.length !== 1 || V.pole.length !== 1) { doc.setFont('helvetica', 'normal'); doc.setFontSize(6.3); doc.setTextColor(90);
+            doc.text(pdfTxt(`${V.site.length !== 1 || V.pole.length !== 1 ? b.o.site + ' ' + poleLabel(b.o.pole).slice(0, 5) : ''}${b.sub ? ' ' + b.sub : ''}`.trim()), cx + 1.5, ly); ly += 3; doc.setTextColor(0); } });
       });
       doc.line(X0 + NW + 7 * CW, y, X0 + NW + 7 * CW, y + h);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text(PT.fmtH(tot), X0 + NW + 7 * CW + TW / 2, y + 5.2, { align: 'center' });
@@ -2619,7 +2629,7 @@ function blkTip(key) {
 function rcTip(kind, id) {
   if (kind === 'blk') return blkTip(id);
   const S = S_(), R = ST.rc, e = emp(id); if (!e) return '';
-  const f = { site: V.site || undefined, pole: V.pole || undefined }, H = n => `<b>${PT.fmtH(n)}</b>`;
+  const f = { site: V.site.length ? V.site : undefined, pole: V.pole.length ? V.pole : undefined }, H = n => `<b>${PT.fmtH(n)}</b>`;
   const d = PT.hoursDetail(S, id, R.from, R.to, f), h = PT.hours(S, id, R.from, R.to, f), nm = x => esc(full(emp(x) || { nom: '?', prenom: '' }));
   const ln = (l, n, extra = '') => `<div class="tp-r"><span>${l}</span><span>${H(n)}${extra}</span></div>`;
   const sh = n => `<span class="muted"> · ${n} shift${n > 1 ? 's' : ''}</span>`;
