@@ -1117,7 +1117,7 @@ function render() {
   const last = Store.last;
   root.innerHTML = `
   <header class="top">
-    <button class="btn ghost icon hide-d" data-a="toggleSide" aria-label="Fiches employés" style="display:${mob ? 'inline-flex' : 'none'}">${ICON_USER}</button>
+    <button class="btn ghost icon hide-d" data-a="toggleSide" aria-label="Fiches employés" style="display:none">${ICON_USER}</button>
     <div class="logo"><span>Basalte </span><b>PT</b></div>
     ${V.view === 'recap' ? '' : `<div class="row"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button>
       <button class="btn hide-m" data-a="nav" data-n="0">Aujourd'hui</button><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>`}
@@ -1127,7 +1127,7 @@ function render() {
     ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}<span class="hide-m"> conflit${conf.length > 1 ? 's' : ''}</span></button>` : ''}
     <button class="btn hide-m" data-a="openSim">Simulation</button>
     ${mob && V.view === 'week' ? `<button class="btn icon" data-a="toggleVm" aria-label="Affichage">${ICON_VIEW}</button>` : ''}
-    <button class="btn icon" data-a="toggleMenu" aria-label="Menu">⋯</button>
+    ${mob ? `<button class="btn icon" data-a="toggleSide" aria-label="Fiches employés">${ICON_USER}</button>` : '<button class="btn icon" data-a="toggleMenu" aria-label="Menu">⋯</button>'}
     ${V.menu ? menuHtml() : ''}${V.vm && mob ? vmHtml() : ''}
   </header>
   <aside class="side${V.side ? ' open' : ''}">
