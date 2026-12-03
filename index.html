@@ -613,8 +613,8 @@ function dayBlocks(S, date, f = {}) {
   return out;
 }
 
-/* ── 1.7b Minimum de personnes par créneau type ── */
-// Un créneau type exige `min` personnes (par défaut 1, sauf pôle Événement). Est comptée toute personne présente
+/* ── 1.7b Minimum de personnes par shift type ── */
+// Un shift type exige `min` personnes (par défaut 1, sauf pôle Événement). Est comptée toute personne présente
 // (non absente, remplaçant compris) sur le même site+pôle dont le créneau recouvre au moins la moitié de la plage.
 const tplMin = t => (t.min !== undefined && t.min !== null) ? +t.min : (t.pole === 'EVENEMENT' ? 0 : 1);
 function gaps(S, date, f = {}) {
@@ -1436,9 +1436,15 @@ function weekHtml() {
   const mode = V.wkMode === 'auto' ? 'grid' : V.wkMode;
   const bar = `<div class="row wrap" style="padding:10px 14px 0">
     ${mode === 'line' ? `<div class="seg">${days.map(d => `<button class="${V.wkDay === d || (V.wkDay !== 'all' && !days.includes(V.wkDay) && d === V.date) ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Semaine</button></div>` : ''}</div>`;
-  if (mode === 'team') return bar + weekTeamHtml(days, per);
-  if (mode === 'line') return bar + weekLineHtml(days, per);
-  return bar + weekGridHtml(days, per);
+  const gp = weekGapsHtml(mode === 'line' ? (V.wkDay === 'all' ? days : [days.includes(V.wkDay) ? V.wkDay : (days.includes(V.date) ? V.date : days[0])]) : days);
+  if (mode === 'team') return bar + gp + weekTeamHtml(days, per);
+  if (mode === 'line') return bar + gp + weekLineHtml(days, per);
+  return bar + gp + weekGridHtml(days, per);
+}
+// Shifts types sans personne, jour par jour (vues semaine)
+function weekGapsHtml(ds) {
+  const out = ds.map(d => { const h = gapsHtml(d); return h ? `<div class="tiny muted" style="margin:6px 0 4px">${fmtDateLong(d)}</div>${h}` : ''; }).join('');
+  return out ? `<div class="pad" style="padding-bottom:0">${out}</div>` : '';
 }
 ACT.wkDay = d => { V.wkDay = d.d; if (d.d !== 'all') V.date = d.d; render(); };
 function weekLineHtml(days, per) {
@@ -1512,9 +1518,9 @@ function mobileWeekHtml() {
   if (mm === 'day') return bar + dayListHtml();
   ST.blocks = {};
   const per = days.map(d => viewBlocks(d));
-  if (mm === 'team') return bar + weekTeamHtml(days, per);
+  if (mm === 'team') return bar + weekGapsHtml(days) + weekTeamHtml(days, per);
   const dayBtns = `<div class="mbar daysel" style="padding-top:0"><div class="seg">${days.map(d => `<button class="${V.wkDay === d ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Sem.</button></div></div>`;
-  return bar + dayBtns + weekLineHtml(days, per);
+  return bar + dayBtns + weekGapsHtml([V.wkDay !== 'all' && days.includes(V.wkDay) ? V.wkDay : V.date]) + weekLineHtml(days, per);
 }
 ACT.wkModeM = d => { V.wkModeM = d.m; V.vm = false; render(); };
 
@@ -1550,14 +1556,14 @@ function monthHtml() {
       : bl.slice(0, max).map(b => `<div class="mo-e" style="background:${b.color}">${b.start.slice(0, 5)} ${esc(b.label)}${b.conflict ? ' ⚠' : ''}</div>`).join('') + (bl.length > max ? `<div class="mo-m">+${bl.length - max}</div>` : '')}</div>`;
   }));
   if (!mob) return `<div class="mo">${cells}</div>`;
-  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><b style="color:var(--accent);margin-right:6px">+6</b>personnes en plus, non affichées (la case montre 9 points au maximum)</span><span><i class="mo-sq"></i> case rouge : aucun shift ce jour-là</span><span><i class="mo-g">−1</i> badge rouge : un créneau type n’a pas assez de personnes (minimum non atteint)</span></div>`;
+  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><b style="color:var(--accent);margin-right:6px">+6</b>personnes en plus, non affichées (la case montre 9 points au maximum)</span><span><i class="mo-sq"></i> case rouge : aucun shift ce jour-là</span><span><i class="mo-g">−1</i> badge rouge : un shift type n’a pas assez de personnes (minimum non atteint)</span></div>`;
   const dd = V.mDay && V.mDay >= first && V.mDay <= last ? V.mDay : '', bl = dd ? viewBlocks(dd) : [];
   const gapBox = dd ? gapsHtml(dd) : '';
   const panel = dd ? `<div class="mo-pan"><div class="row" style="margin-bottom:8px"><div class="grow"><b>${fmtDateLong(dd)}</b></div><button class="btn sm" data-a="gotoDay" data-d="${dd}">Ouvrir le jour</button></div>${gapBox}
     ${bl.length ? bl.map(b => `<div class="slot" data-a="openSlot" data-k="${regBlock(b)}"><div class="bar" style="background:${b.color}"></div><div class="grow"><div class="row"><span class="tt">${b.start}–${b.end}</span><span class="grow"></span>${b.conflict ? '<span class="chip bad">⚠ conflit</span>' : ''}${({ ok: '<span class="chip ok">Remplacé</span>', nok: '<span class="chip bad">À remplacer</span>', exchange: '<span class="chip">Échange</span>' })[b.status] || ''}</div><div class="who">${esc(full(b.w))}</div><div class="small muted">${esc(b.place)}${b.sub ? ' · ' + esc(b.sub) : ''}</div></div></div>`).join('') : '<div class="muted small">Personne ce jour-là.</div>'}</div>` : '<div class="mo-pan muted small" style="text-align:center">Touche un jour pour voir son détail.</div>';
   return `<div class="mo">${cells}</div>${legend}${panel}`;
 }
-/* ── Créneaux types sans personne ── */
+/* ── Shifts types sans personne ── */
 function gapsHtml(date) {
   const g = PT.gaps(S_(), date, { site: V.site, pole: V.pole }); ST.gaps = ST.gaps || {};
   if (!g.length) return '';
@@ -1776,15 +1782,15 @@ function empRender() {
     const mine = D.memberships.map(m => `${m.site}|${m.pole}`);
     const tplOpts = tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`))).map(t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end} (${esc(daysLabel(t.days))})</option>`).join('');
     const curT = (S_().settings.templates || {})[ST.tplSel] || tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`)))[0];
-    const tplBox = `<div class="card tplbox" style="margin-bottom:12px"><b>Ajouter depuis un créneau type</b>${tpls.length ? `
+    const tplBox = `<div class="card tplbox" style="margin-bottom:12px"><b>Ajouter depuis un shift type</b>${tpls.length ? `
       <select id="tp_t" data-a="empTplPick" style="margin:8px 0">${tplOpts}</select>
       <div class="dayck">${PT.DAYS3.map((n, k) => `<label><input type="checkbox" class="tp-d" value="${k}"${(!curT || !curT.days || !curT.days.length || curT.days.includes(k)) ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div>
       <div class="row wrap" style="margin-top:8px"><select id="tp_c" style="flex:1;min-width:160px">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}">${c.l}</option>`).join('')}</select><button class="btn pri" data-a="empApplyTpl">Ajouter</button></div>`
-      : '<div class="small muted" style="margin-top:6px">Aucun créneau type défini. Crée-les une fois dans ⋯ › Réglages › Créneaux types, puis attribue-les ici en quelques clics.</div>'}</div>`;
+      : '<div class="small muted" style="margin-top:6px">Aucun shift type défini. Crée-les une fois dans ⋯ › Réglages › Shifts types, puis attribue-les ici en quelques clics.</div>'}</div>`;
     body = tplBox + `<div class="shsum"><div><b>${PT.fmtH(Math.round(grand))}</b><span>/ sem.</span></div>${PT.DAYS3.map((n, d) => `<div class="${dayTot(d) ? 'on' : ''}"><b>${dayTot(d) ? PT.fmtH(Math.round(dayTot(d))) : '–'}</b><span>${n}</span></div>`).join('')}</div>
     ${PT.DAYS.map((name, d) => { const list = D.shifts.map((x, i) => [x, i]).filter(([x]) => x.day === d).sort((p, q) => PT.t2m(p[0].start) - PT.t2m(q[0].start));
       return `<div class="shday"><div class="shd-h"><b>${name}</b><span class="muted small">${list.length ? PT.fmtH(Math.round(dayTot(d))) : 'repos'}</span><span class="grow"></span><button class="btn ghost sm" data-a="empAddSh" data-d="${d}">+ Ajouter</button></div>
-      ${list.map(([x, i]) => `<div class="shrow" data-sh="${i}">${x.tpl ? `<div class="tiny muted" style="margin-bottom:5px">Créneau type : ${esc(x.tpl)}</div>` : ''}<div class="shmain">
+      ${list.map(([x, i]) => `<div class="shrow" data-sh="${i}">${x.tpl ? `<div class="tiny muted" style="margin-bottom:5px">Shift type : ${esc(x.tpl)}</div>` : ''}<div class="shmain">
         <select class="sh-pl">${placeOpt(`${x.site}|${x.pole}`)}</select>
         <span class="shtime"><select class="sh-a">${timeOpts(x.start)}</select><i>→</i><select class="sh-b">${timeOpts(x.end)}</select></span>
         <select class="sh-c">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}"${c.v === x.cycle ? ' selected' : ''}>${c.l}</option>`).join('')}</select>
@@ -1808,7 +1814,7 @@ ACT.empRmMs = d => { empSync(); ST.emp.memberships.splice(+d.i, 1); empRender();
 ACT.empTplPick = (d, t) => { const tp = (S_().settings.templates || {})[t.value]; if (!tp) return; ST.tplSel = tp.id; $$('.tp-d', ST.empEl).forEach(c => { c.checked = !tp.days || !tp.days.length || tp.days.includes(+c.value); }); };
 ACT.empApplyTpl = () => {
   empSync(); const el = ST.empEl, t = (S_().settings.templates || {})[$('#tp_t', el).value], days = $$('.tp-d:checked', el).map(c => +c.value), cyc = $('#tp_c', el).value;
-  if (!t) return toast('Choisis un créneau type');
+  if (!t) return toast('Choisis un shift type');
   if (!days.length) return toast('Coche au moins un jour');
   ST.tplSel = t.id;
   days.forEach(d => ST.emp.shifts.push({ id: null, site: t.site, pole: t.pole, day: d, start: t.start, end: t.end, cycle: cyc, from: null, to: null, tpl: t.name }));
@@ -2315,8 +2321,8 @@ function settingsRender() {
   const s = S_().settings, el = ST.setEl, H = ST.setH !== undefined ? ST.setH : s.defaultWeekMins / 60, PL = ST.setPl || {};
   const placeOpt = sel => PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
   setModal(el, { body: `
-    <h4 style="margin-bottom:8px">Créneaux types</h4>
-    <p class="small muted" style="margin-bottom:10px">Les horaires qui reviennent chaque semaine, par salle et par pôle. Un même nom peut exister avec des horaires différents selon les jours (ex. « Soir » Lun–Ven et « Soir » Sam–Dim). Dans la fiche d\'une personne, tu choisis un créneau type et les jours. Modifier un créneau type ne change <b>pas</b> les créneaux déjà attribués. « Min. » = nombre de personnes à avoir au minimum (sinon alerte dans Mois).</p>
+    <h4 style="margin-bottom:8px">Shifts types</h4>
+    <p class="small muted" style="margin-bottom:10px">Les horaires qui reviennent chaque semaine, par salle et par pôle. Un même nom peut exister avec des horaires différents selon les jours (ex. « Soir » Lun–Ven et « Soir » Sam–Dim). Dans la fiche d\'une personne, tu choisis un shift type et les jours. Modifier un shift type ne change <b>pas</b> les créneaux déjà attribués. « Min. » = nombre de personnes à avoir au minimum (sinon alerte dans Mois).</p>
     ${(() => {
       const tab = ST.tplTab || V.site || 'BE1', open = ST.tplOpen;
       const cnt = si => ST.tplDraft.filter(t => t.site === si).length;
@@ -2331,14 +2337,14 @@ function settingsRender() {
               <div class="dayck tpdays">${PT.DAYS3.map((n, k) => `<label><input type="checkbox" class="tp-dd" value="${k}"${(!t.days || !t.days.length || t.days.includes(k)) ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div>
               <button class="btn sm pri" data-a="tplOpen" data-i="-1">OK</button></div>`
           : `<button class="tpr" data-a="tplOpen" data-i="${i}"><b>${esc(t.name || 'Sans nom')}</b><span class="hrs">${t.start}–${t.end}<small>${esc(daysLabel(t.days))}</small></span><span class="mn">${PT.tplMin(t) ? 'min ' + PT.tplMin(t) : '–'}</span><i>›</i></button>`).join('');
-        return `<div class="tpg"><div class="tpg-h"><b>${esc(poleLabel(po))}</b><button class="btn sm ghost" data-a="tplAdd" data-s="${tab}" data-p="${po}">+ Ajouter</button></div>${rows || '<div class="small muted" style="padding:2px 4px 6px">Aucun créneau type.</div>'}</div>`; }).join('');
+        return `<div class="tpg"><div class="tpg-h"><b>${esc(poleLabel(po))}</b><button class="btn sm ghost" data-a="tplAdd" data-s="${tab}" data-p="${po}">+ Ajouter</button></div>${rows || '<div class="small muted" style="padding:2px 4px 6px">Aucun shift type.</div>'}</div>`; }).join('');
       return tabs + secs;
     })()}
     <button class="btn sm" style="margin-top:6px" data-a="tplSuggest" title="Repère les horaires les plus utilisés dans les plannings actuels (3 par pôle au maximum)">✨ Proposer depuis mes horaires actuels</button>
     <h4 style="margin:22px 0 8px">Général</h4>
     <div class="fg"><label class="f">Seuil d'heures par semaine (si la fiche n'en précise pas)</label><input id="se_h" type="number" step="0.5" min="1" value="${esc(H)}"><div class="small muted" style="margin-top:4px">Sert au calcul des heures supplémentaires et des alertes. À vérifier avec ta convention collective / ton comptable.</div></div>
     <label class="f">Pôles</label>
-    <div class="small muted" style="margin-bottom:8px">Renomme un pôle ou ajoute-en un nouveau (ex. Bar, Boutique). Il apparaît ensuite partout : filtres, shifts, créneaux types.</div>
+    <div class="small muted" style="margin-bottom:8px">Renomme un pôle ou ajoute-en un nouveau (ex. Bar, Boutique). Il apparaît ensuite partout : filtres, shifts, shifts types.</div>
     ${PT.POLES.filter(p => !ST.setDel.includes(p)).concat(ST.setNew).map(p => { const extra = !PT.BASE_POLES.includes(p); return `<div class="row" style="margin-bottom:6px"><input data-pl="${p}" placeholder="Nom du pôle" value="${esc(PL[p] !== undefined ? PL[p] : poleLabel(p))}">${extra ? `<button class="btn icon ghost" data-a="plRm" data-p="${p}" aria-label="Supprimer ce pôle" title="Supprimer ce pôle">✕</button>` : ''}</div>`; }).join('')}
     <button class="btn sm" data-a="plAdd">+ Ajouter un pôle</button>` });
 }
@@ -2346,7 +2352,7 @@ ACT.plAdd = () => { settingsSync(); const id = 'P' + Date.now().toString(36).toU
 ACT.plRm = async d => {
   settingsSync(); const S = S_(), p = d.p;
   const used = Object.values(S.shifts).some(x => x.pole === p) || Object.values(S.extras).some(x => x.pole === p) || Object.values(S.employees).some(e => (e.memberships || []).some(m => m.pole === p)) || ST.tplDraft.some(t => t.pole === p);
-  if (used) return toast('Ce pôle est encore utilisé (shifts, fiches ou créneaux types) : impossible de le supprimer', 5000);
+  if (used) return toast('Ce pôle est encore utilisé (shifts, fiches ou shifts types) : impossible de le supprimer', 5000);
   if (ST.setNew.includes(p)) ST.setNew = ST.setNew.filter(x => x !== p); else ST.setDel.push(p);
   delete ST.setPl[p]; settingsRender();
 };
@@ -2371,7 +2377,7 @@ ACT.tplSuggest = () => {
     });
   });
   settingsRender();
-  toast(added ? `${added} créneau(x) type proposé(s) : renomme et ajuste, puis enregistre` : 'Aucun nouvel horaire fréquent trouvé', 5000);
+  toast(added ? `${added} shift(s) type proposé(s) : renomme et ajuste, puis enregistre` : 'Aucun nouvel horaire fréquent trouvé', 5000);
 };
 ACT.tplRm = d => { settingsSync(); ST.tplDraft.splice(+d.i, 1); ST.tplOpen = -1; settingsRender(); };
 ACT.saveSettings = () => {
@@ -2380,9 +2386,9 @@ ACT.saveSettings = () => {
   const extra = {}; Object.keys(S_().settings.extraPoles || {}).filter(k => !ST.setDel.includes(k)).forEach(k => { extra[k] = true; });
   ST.setNew.forEach(k => { if (pl[k]) extra[k] = true; });
   if (!(h > 0)) return toast('Seuil invalide');
-  for (const t of ST.tplDraft) { if (!t.name.trim()) return toast('Donne un nom à chaque créneau type'); if (PT.t2m(t.end, true) <= PT.t2m(t.start)) return toast(`« ${t.name} » : la fin est avant le début`); }
+  for (const t of ST.tplDraft) { if (!t.name.trim()) return toast('Donne un nom à chaque shift type'); if (PT.t2m(t.end, true) <= PT.t2m(t.start)) return toast(`« ${t.name} » : la fin est avant le début`); }
   const templates = {}; ST.tplDraft.forEach(t => { templates[t.id] = { id: t.id, site: t.site, pole: t.pole, name: t.name.trim(), start: t.start, end: t.end, min: t.min === undefined ? PT.tplMin(t) : t.min, days: (t.days && t.days.length && t.days.length < 7) ? t.days : null }; });
-  Store.setSettings({ defaultWeekMins: Math.round(h * 60), poleLabels: pl, extraPoles: extra, templates }, 'Réglages modifiés (créneaux types, seuil, pôles)');
+  Store.setSettings({ defaultWeekMins: Math.round(h * 60), poleLabels: pl, extraPoles: extra, templates }, 'Réglages modifiés (shifts types, seuil, pôles)');
   ST.setH = undefined; ST.setPl = undefined; ST.setNew = []; ST.setDel = []; el.remove(); render();
 };
 
@@ -2392,7 +2398,7 @@ ACT.openBackup = () => {
   ST.bkEl = openModal({ title: 'Sauvegarder / restaurer', body: `
     <div class="card" style="margin-bottom:12px"><b>Sauvegarder</b><p class="small muted" style="margin:6px 0 10px">Télécharge toutes les données dans un fichier JSON. À faire avant les gros changements.</p><button class="btn pri" data-a="bkExport">Télécharger la sauvegarde</button></div>
     <div class="card" style="margin-bottom:12px"><b>Restaurer depuis un fichier</b><p class="small muted" style="margin:6px 0 10px">Accepte une sauvegarde de cette version <u>ou</u> de l'ancienne version de Basalte PT. <b>Remplace toutes les données actuelles.</b></p><input type="file" id="bk_f" accept=".json,application/json" style="height:auto;padding:8px"></div>
-    <div class="card" style="border-color:#dc2626"><b style="color:#fca5a5">Repartir de zéro</b><p class="small muted" style="margin:6px 0 10px">Efface <u>toutes</u> les données (fiches, shifts, absences, week-ends, réglages, créneaux types). Une sauvegarde est téléchargée avant.</p><button class="btn" style="border-color:#dc2626;color:#fca5a5" data-a="bkWipe">Tout effacer…</button></div>`});
+    <div class="card" style="border-color:#dc2626"><b style="color:#fca5a5">Repartir de zéro</b><p class="small muted" style="margin:6px 0 10px">Efface <u>toutes</u> les données (fiches, shifts, absences, week-ends, réglages, shifts types). Une sauvegarde est téléchargée avant.</p><button class="btn" style="border-color:#dc2626;color:#fca5a5" data-a="bkWipe">Tout effacer…</button></div>`});
   $('#bk_f', ST.bkEl).addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
@@ -2403,7 +2409,7 @@ ACT.openBackup = () => {
   });
 };
 ACT.bkWipe = async () => {
-  if (!(await confirmBox('Tout effacer ? Fiches, shifts, absences, rotations week-end, réglages et créneaux types seront supprimés. <b>Une sauvegarde JSON va être téléchargée d\'abord.</b>', 'Continuer', true))) return;
+  if (!(await confirmBox('Tout effacer ? Fiches, shifts, absences, rotations week-end, réglages et shifts types seront supprimés. <b>Une sauvegarde JSON va être téléchargée d\'abord.</b>', 'Continuer', true))) return;
   fileDownload(`basalte-pt_AVANT-EFFACEMENT_${PT.today()}.json`, Store.exportJSON());
   if (!(await confirmBox('Dernière confirmation : repartir d\'une application <b>entièrement vide</b> ? Cette action ne peut pas être annulée (sauf en restaurant le fichier téléchargé).', 'Oui, tout effacer', true))) return;
   Store.replaceAll(PT.emptyState(), 'Application remise à zéro');
