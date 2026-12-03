@@ -2124,8 +2124,9 @@ function rhPlan(R) {
   const known = new Set(people.map(p => p.r.id)); R.emps.forEach(r => { if (byRh[r.id]) known.add(r.id); });
   const nameOf = id => { const r = R.emps.find(x => x.id === id); return r ? `${r.nom} ${r.prenom}` : '?'; };
   const absByRh = {}; Object.values(S.absences).forEach(a => { if (a.rhId) absByRh[a.rhId] = a; });
-  const valid = c => c.statut !== 'Refusé' && c.start && c.end && c.end >= cutoff;
-  const conges = [], rhIds = new Set(R.conges.filter(c => c.statut !== 'Refusé').map(c => c.id));
+  const isCP = c => c.type === 'Congés payés';   // PT ne lit que les congés payés de RH
+  const valid = c => c.statut !== 'Refusé' && isCP(c) && c.start && c.end && c.end >= cutoff;
+  const conges = [], rhIds = new Set(R.conges.filter(c => c.statut !== 'Refusé' && isCP(c)).map(c => c.id));
   R.conges.filter(valid).forEach(c => {
     if (!known.has(c.empId)) return;
     const ex = absByRh[c.id];
@@ -2289,6 +2290,7 @@ function recapHtml() {
     <div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
       <input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">
       <div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>
+    ${(() => { const no = rows.filter(x => x.nM && !x.e.contractMonthMins); return no.length ? `<div class="banner warn" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--warn,#e8b03a);border-radius:10px;font-size:13px">⚠ Heures par mois non renseignées dans RH pour ${no.map(x => esc(x.e.prenom + ' ' + x.e.nom)).join(', ')} : seuil mensuel calculé automatiquement (heures/semaine × 52 ÷ 12).</div>` : ''; })()}
     <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup. semaine</th><th class="num">Sup. mois</th><th class="num">À rendre</th><th class="num">Solde récup.</th></tr></thead><tbody>
     ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
       <td class="num" data-tip="own|${r.e.id}">${PT.fmtH(r.h.own)}</td><td class="num" data-tip="taken|${r.e.id}">${PT.fmtH(r.h.taken)}</td><td class="num" data-tip="total|${r.e.id}"><b>${PT.fmtH(r.h.total)}</b></td>
@@ -2650,6 +2652,9 @@ function pdfRecap(doc, from, to, scope) {
     doc.setFillColor(...hexRgb(r.e.color)); doc.circle(12, y + 3.6, 1.2, 'F');
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(v[i]), i ? x + w - 2 : x + 6, y + 5, { align: i ? 'right' : 'left' }); x += w; }); y += 7;
   });
+  const no = rows.filter(x => x.nM && !x.e.contractMonthMins);
+  if (no.length) { if (y > 190) { doc.addPage(); y = 14; } doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 90, 0);
+    doc.text(pdfTxt('Attention : heures par mois non renseignees dans RH pour ' + no.map(x => full(x.e)).join(', ') + ' - seuil calcule (heures/semaine x 52 / 12).'), 10, y + 6, { maxWidth: 277 }); doc.setTextColor(0); }
 }
 
 /* ── Infobulles du récap : survol d'un chiffre = d'où il vient ── */
