@@ -1471,7 +1471,7 @@ const regBlock = b => { const k = blockKey(b); ST.blocks[k] = b; return k; };
 function filterCell() {
   const ab = t => t.length <= 6 ? t : t.slice(0, 4) + '.';
   const sl = V.site.length ? V.site.join(' + ') : 'Toutes salles', pl = V.pole.length ? V.pole.map(poleLabel).join(' + ') : 'Tous pôles';
-  const sh = V.site.length ? (V.site.length > 1 ? V.site.length + ' salles' : V.site[0]) : 'Salles', ph = V.pole.length ? (V.pole.length > 1 ? V.pole.length + ' pôles' : ab(poleLabel(V.pole[0]))) : 'Pôles';
+  const sh = V.site.length && V.site.length < PT.SITES.length ? (V.site.length > 1 ? V.site.length + ' salles' : V.site[0]) : 'Salles', ph = V.pole.length && V.pole.length < PT.POLES.length ? (V.pole.length > 1 ? V.pole.length + ' pôles' : ab(poleLabel(V.pole[0]))) : 'Pôles';
   return `<div class="flc" title="${esc(sl + ' · ' + pl)}"><b>${esc(sh)}</b><span>${esc(ph)}</span></div>`;
 }
 // Poste occupé : le poste de la fiche pour ce site/pôle (ex. Serveur), à défaut le nom du pôle
@@ -1543,7 +1543,7 @@ function weekGridHtml(days, per) {
   const mon = days[0], tod = PT.today();
   let lo = 8, hi = 20;
   per.flat().forEach(b => { lo = Math.min(lo, Math.floor(PT.t2m(b.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(b.end, true) / 60)); });
-  const tplAll = (!V.site.length && !V.pole.length) ? [] : Object.values(S_().settings.templates || {}).filter(t => PT.fMatch(V.site, t.site) && PT.fMatch(V.pole, t.pole) && PT.t2m(t.end, true) > PT.t2m(t.start));
+  const tplAll = (!V.site.length || V.site.length >= PT.SITES.length) && (!V.pole.length || V.pole.length >= PT.POLES.length) ? [] : Object.values(S_().settings.templates || {}).filter(t => PT.fMatch(V.site, t.site) && PT.fMatch(V.pole, t.pole) && PT.t2m(t.end, true) > PT.t2m(t.start));
   tplAll.forEach(t => { lo = Math.min(lo, Math.floor(PT.t2m(t.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(t.end, true) / 60)); });
   const H = hi - lo, HP = 46, showPlace = V.site.length !== 1 || V.pole.length !== 1;
   const axis = Array.from({ length: H + 1 }, (_, i) => `<span style="top:${i * HP}px">${PT.pad(lo + i)}:00</span>`).join('');
