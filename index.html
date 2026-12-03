@@ -1272,7 +1272,7 @@ ACT.vmPick = d => {
 ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; V.fp = false; render(); };
 function menuHtml() {
   const it = (a, i, l) => `<button data-a="${a}"><span>${i}</span>${l}</button>`;
-  return `<div class="menu">${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
+  return `<div class="menu">${it('openChange', '📅', 'Nouveau planning à une date')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
     ${it('openHistory', '🕘', 'Historique des modifications')}${it('openBackup', '💾', 'Sauvegarder / restaurer')}${it('openSettings', '⚙', 'Réglages')}
     ${Store.mode === 'online' ? '<hr>' + it('logout', '⏏', 'Déconnexion') : ''}</div>`;
 }
@@ -1832,6 +1832,50 @@ ACT.wkApply = () => {
     tx.log(`Rotation week-end appliquée : ${W.site} ${poleLabel(W.pole)}, ${list.length} week-ends à partir du ${W.startDate}`);
   });
   ST.wkEl.remove(); toast(conflicts ? `Rotation appliquée — ⚠ ${conflicts} conflit(s) d'horaire à vérifier` : `Rotation appliquée sur ${list.length} week-ends`, 4500); render();
+};
+
+/* ── Nouveau planning à une date (arrêter / remplacer des shifts en masse) ── */
+const chgMatch = (S, f) => Object.entries(S.shifts).filter(([, x]) =>
+  (!f.emp || x.empId === f.emp) && (!f.site || x.site === f.site) && (!f.pole || x.pole === f.pole)
+  && (!x.to || x.to >= f.date) && !(x.from && x.from >= f.date)
+  && (S.employees[x.empId] || {}).active !== false);
+ACT.openChange = () => {
+  const mk = (id, lab, opts) => `<div class="fg"><label class="f">${lab}</label><select id="${id}">${opts}</select></div>`;
+  const el = openModal({ title: 'Nouveau planning à une date', cls: 'shiftmd', body: `
+    <p class="small muted sim-help">Les shifts concernés s'arrêtent la veille de la date choisie. Tu peux en même temps préparer leur remplaçant avec de nouveaux horaires.</p>
+    <div class="fg"><label class="f">À partir du</label><input type="date" id="ch_d" value="${V.date}"></div>
+    ${mk('ch_e', 'Personne', `<option value="">Toutes les personnes</option>${empOpts('', sortedEmps().filter(x => x.active !== false))}`)}
+    ${mk('ch_s', 'Salle', `<option value="">Toutes les salles</option>${PT.SITES.map(x => `<option>${x}</option>`).join('')}`)}
+    ${mk('ch_p', 'Pôle', `<option value="">Tous les pôles</option>${PT.POLES.map(x => `<option value="${x}">${esc(poleLabel(x))}</option>`).join('')}`)}
+    <div class="fg"><label class="f">Ensuite</label><div class="pks"><input type="hidden" id="ch_m" value="stop"><button type="button" class="pk on" data-a="chPick" data-v="stop">Arrêter seulement</button><button type="button" class="pk" data-a="chPick" data-v="copy">Arrêter et recréer</button></div></div>
+    <div id="ch_new" class="hide"><div class="fg"><label class="f">Nouveaux horaires (facultatif — vide = identiques)</label><div class="tm-row"><select id="ch_a"><option value="">—</option>${timeOpts('')}</select><span class="muted">→</span><select id="ch_b"><option value="">—</option>${timeOpts('')}</select></div></div>
+      <div class="small muted">Les copies gardent le même jour, le même rythme et le même pôle. Tu pourras ensuite les ajuster une par une dans les fiches.</div></div>
+    <div class="card" id="ch_sum" style="padding:12px"></div>`,
+    foot: '<button class="btn" data-a="closeModal">Annuler</button><button class="btn pri" data-a="chApply">Appliquer</button>' });
+  ST.chEl = el;
+  const sum = () => { const g = id => $('#' + id, el).value; const f = { date: g('ch_d'), emp: g('ch_e'), site: g('ch_s'), pole: g('ch_p') };
+    const m = chgMatch(S_(), f), n = new Set(m.map(([, x]) => x.empId)).size;
+    $('#ch_sum', el).innerHTML = f.date ? (m.length ? `<b>${m.length} shift${m.length > 1 ? 's' : ''}</b> concerné${m.length > 1 ? 's' : ''} (${n} personne${n > 1 ? 's' : ''}) — ils s'arrêteront le ${fmtDateLong(PT.addDays(f.date, -1))}.` : 'Aucun shift ne correspond à ce choix.') : 'Choisis une date.'; };
+  ST.chSum = sum; el.addEventListener('change', sum); sum();
+};
+ACT.chPick = d => { const el = ST.chEl; $('#ch_m', el).value = d.v; $$('.pk', el).forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); $('#ch_new', el).classList.toggle('hide', d.v !== 'copy'); };
+ACT.chApply = async () => {
+  const el = ST.chEl, g = id => $('#' + id, el).value, S = S_();
+  const f = { date: g('ch_d'), emp: g('ch_e'), site: g('ch_s'), pole: g('ch_p') }, copy = g('ch_m') === 'copy', a = g('ch_a'), b = g('ch_b');
+  if (!f.date) return toast('Choisis une date');
+  if ((a && !b) || (!a && b) || (a && PT.t2m(b, true) <= PT.t2m(a))) return toast('Renseigne un début et une fin valides');
+  const m = chgMatch(S, f); if (!m.length) return toast('Aucun shift concerné');
+  const wide = !f.emp && !f.site && !f.pole;
+  if (!(await confirmBox(`${wide ? 'Tout le planning va changer. ' : ''}${m.length} shift${m.length > 1 ? 's' : ''} ${copy ? 'seront arrêtés puis recréés' : 'seront arrêtés'} à partir du ${fmtDateLong(f.date)}.`, 'Appliquer', wide))) return;
+  const eve = PT.addDays(f.date, -1);
+  Store.run(tx => {
+    m.forEach(([id, x]) => {
+      tx.put('shifts', id, { ...x, to: eve });
+      if (copy) tx.put('shifts', PT.uid('s'), { ...x, start: a || x.start, end: b || x.end, from: f.date, to: x.to || null });
+    });
+    tx.log(`Nouveau planning au ${f.date} : ${m.length} shift(s) ${copy ? 'arrêtés et recréés' : 'arrêtés'}${f.emp ? ' — ' + PT.nameOf(S, f.emp) : ''}${f.site ? ' — ' + f.site : ''}${f.pole ? ' — ' + f.pole : ''}${a ? ` (${a}-${b})` : ''}`);
+  });
+  el.remove(); toast(`${m.length} shift${m.length > 1 ? 's' : ''} mis à jour`); render();
 };
 
 /* ═══════════════════════════════════════════════════════════
