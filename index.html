@@ -83,7 +83,7 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .side-f{border-top:1px solid var(--line);padding:10px 14px;font-size:11px;color:var(--muted)}
 
 /* ── Planning : semaine (grille horaire) ── */
-.wk{display:grid;grid-template-columns:48px repeat(7,minmax(0,1fr));min-width:760px}
+.wk{display:grid;grid-template-columns:74px repeat(7,minmax(0,1fr));min-width:760px}
 .wk-h{position:sticky;top:0;z-index:5;background:var(--bg)}
 .wk-day{padding:8px 6px;text-align:center;border-left:1px solid var(--line);background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4}
 .wk-day .d{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
@@ -423,6 +423,11 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .datenav.dm .navlabel{width:9.6em}
 .datenav.dw .navlabel{width:20.5em}
 @media (max-width:860px){.datenav.dm .navlabel{width:5.6em}.datenav.dw .navlabel{width:7.4em}}
+
+.flc{display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;line-height:1.2;text-align:center;padding:0 4px;overflow:hidden}
+.flc b{font-size:13px;color:var(--text)}
+.flc span{font-size:11px;color:var(--accent);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.flc span{font-size:10.5px}
 </style>
 </head>
 <body>
@@ -1440,6 +1445,10 @@ const blockKey = b => [b.o.empId, b.o.site, b.o.pole, b.date, b.o.start, b.o.end
 ST.blocks = {};   // clé → bloc (pour retrouver le créneau cliqué)
 const regBlock = b => { const k = blockKey(b); ST.blocks[k] = b; return k; };
 
+// Rappel des filtres actifs (case en haut à gauche) : « BE1 » / « Accueil »
+function filterCell() {
+  return `<div class="flc"><b>${V.site ? esc(V.site) : 'Toutes salles'}</b><span>${V.pole ? esc(poleLabel(V.pole)) : 'Tous pôles'}</span></div>`;
+}
 function blockInner(b, showPlace) {
   return `<div class="t">${b.start}–${b.end}${b.conflict ? ' ⚠' : ''} <span class="bh">· ${PT.fmtH(b.o.mins)}</span></div><div class="n">${esc(b.label)}</div>
     ${b.sub ? `<div class="s">${esc(b.sub)}</div>` : ''}${showPlace ? `<div class="s">${esc(b.place)}</div>` : ''}`;
@@ -1471,7 +1480,7 @@ function weekLineHtml(days, per) {
   per.flat().forEach(b => { lo = Math.min(lo, Math.floor(PT.t2m(b.start) / 60)); hi = Math.max(hi, Math.ceil(PT.t2m(b.end, true) / 60)); });
   const H = hi - lo, W = H * 60, showPlace = !V.site || !V.pole;
   const sel = V.wkDay === 'all' ? days : [days.includes(V.wkDay) ? V.wkDay : (days.includes(V.date) ? V.date : days[0])];
-  const hdr = `<div class="ln-h"><div class="ln-n"></div><div class="ln-t" style="min-width:${H * 54}px">${Array.from({ length: H }, (_, i) => `<span style="left:${i / H * 100}%;width:${100 / H}%">${PT.pad(lo + i)}h</span>`).join('')}</div></div>`;
+  const hdr = `<div class="ln-h"><div class="ln-n">${filterCell()}</div><div class="ln-t" style="min-width:${H * 54}px">${Array.from({ length: H }, (_, i) => `<span style="left:${i / H * 100}%;width:${100 / H}%">${PT.pad(lo + i)}h</span>`).join('')}</div></div>`;
   const sections = sel.map(d => {
     const bl = per[days.indexOf(d)], by = {};
     bl.forEach(b => (by[b.workerId] ||= []).push(b));
@@ -1497,7 +1506,7 @@ function weekTeamHtml(days, per) {
   const rows = ids.map(id => { const e = emp(id), cols = by[id]; let tot = 0;
     const tds = cols.map((c, di) => !PT.inContract(S_(), id, days[di]) ? '<td class="hc">hors contrat</td>' : `<td>${c.map(b => { tot += b.o.mins; return `<div class="tc${b.status === 'nok' ? ' nokc' : ''}" data-a="openSlot" data-k="${regBlock(b)}" style="border-left-color:${b.color}"><b>${b.start}–${b.end}</b>${b.conflict ? ' ⚠' : ''}${showPlace || b.sub ? `<div class="s"><span class="pl">${esc(showPlace ? b.place : '')}</span>${b.sub ? ' ' + esc(b.sub) : ''}</div>` : ''}</div>`; }).join('')}</td>`).join('');
     return `<tr><th class="who"><span class="dot" style="background:${e.color}"></span><span class="nf">${esc(full(e))}</span><span class="ns">${esc(short(e))}</span></th>${tds}<td class="num"><b>${PT.fmtH(tot)}</b></td></tr>`; }).join('');
-  return `<div class="pad"><table class="tm"><thead><tr><th class="who"></th>${head}<th>Total</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted" style="padding:20px">Aucun créneau cette semaine.</td></tr>'}</tbody></table></div>`;
+  return `<div class="pad"><table class="tm"><thead><tr><th class="who">${filterCell()}</th>${head}<th>Total</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted" style="padding:20px">Aucun créneau cette semaine.</td></tr>'}</tbody></table></div>`;
 }
 function weekGridHtml(days, per) {
   const mon = days[0], tod = PT.today();
@@ -1534,7 +1543,7 @@ function weekGridHtml(days, per) {
   const head = days.map(d => `<div class="wk-day${d === tod ? ' today' : ''}"><div class="d">${PT.DAYS3[PT.dow(d)]}</div><div class="n">${PT.pdate(d).getDate()}</div>
     <button class="add" data-a="addSlot" data-d="${d}" aria-label="Ajouter un shift" title="Ajouter un shift">+</button></div>`).join('');
   const first = Math.max(0, (Math.min(...per.flat().map(b => PT.t2m(b.start) / 60), 9) - lo - .5) * HP);
-  return `<div class="wk" id="wkgrid" data-first="${first}"><div class="wk-day" style="border-left:0"></div>${head}
+  return `<div class="wk" id="wkgrid" data-first="${first}"><div class="wk-day fl" style="border-left:0">${filterCell()}</div>${head}
     <div class="wk-axis" style="height:${H * HP}px">${axis}</div>${cols}</div>`;
 }
 
