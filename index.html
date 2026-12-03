@@ -278,9 +278,9 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .mo-dots{display:flex;flex-wrap:wrap;gap:3px}
 .dot.hole{background:transparent!important;border:2px solid var(--bad);width:9px;height:9px;box-sizing:border-box}
 .mo-c.nok{border-color:rgba(255,127,127,.55)} .mo-c.cf{border-color:#fbbf24}
-.mo-c.empty{border-style:dashed;opacity:.65} .mo-c.sel{background:var(--surface3);border-color:var(--accent)}
+.mo-c.empty{border-color:#dc2626;background:rgba(220,38,38,.10)} .mo-c.sel{background:var(--surface3);border-color:var(--accent)}
 .mo-w{color:#fbbf24;font-size:10px;margin-left:3px;font-style:normal}
-.mo-sq{display:inline-block;width:11px;height:9px;border:1px dashed var(--muted);border-radius:3px;vertical-align:middle}
+.mo-sq{display:inline-block;width:11px;height:9px;border:1px solid #dc2626;background:rgba(220,38,38,.25);border-radius:3px;vertical-align:middle}
 .mo-leg{display:flex;flex-direction:column;gap:5px;padding:4px 14px 8px;font-size:12px;color:var(--muted)} .mo-leg i{display:inline-block;vertical-align:middle;margin-right:4px}
 .mo-pan{padding:6px 12px 20px}
 @media (max-width:860px){.mo-c{min-height:58px}.mo-c .dn{font-size:13px}}
@@ -1464,7 +1464,7 @@ function monthHtml() {
       : bl.slice(0, max).map(b => `<div class="mo-e" style="background:${b.color}">${b.start.slice(0, 5)} ${esc(b.label)}${b.conflict ? ' ⚠' : ''}</div>`).join('') + (bl.length > max ? `<div class="mo-m">+${bl.length - max}</div>` : '')}</div>`;
   }));
   if (!mob) return `<div class="mo">${cells}</div>`;
-  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><b style="color:var(--accent);margin-right:6px">+6</b>personnes en plus, non affichées (la case montre 9 points au maximum)</span><span><i class="mo-sq"></i> case vide : personne ce jour-là</span><span><i class="mo-g">−1</i> fond rouge : un créneau type sans personne (minimum non atteint)</span></div>`;
+  const legend = `<div class="mo-leg"><span><i class="dot" style="background:#5dd9d3"></i> une personne qui travaille (sa couleur)</span><span><i class="dot hole" style="border-color:#ff7f7f"></i> absence à remplacer</span><span><i class="mo-w">⚠</i> conflit (même personne 2 fois)</span><span><b style="color:var(--accent);margin-right:6px">+6</b>personnes en plus, non affichées (la case montre 9 points au maximum)</span><span><i class="mo-sq"></i> case rouge : aucun shift ce jour-là</span><span><i class="mo-g">−1</i> badge rouge : un créneau type n’a pas assez de personnes (minimum non atteint)</span></div>`;
   const dd = V.mDay && V.mDay >= first && V.mDay <= last ? V.mDay : '', bl = dd ? viewBlocks(dd) : [];
   const gapBox = dd ? gapsHtml(dd) : '';
   const panel = dd ? `<div class="mo-pan"><div class="row" style="margin-bottom:8px"><div class="grow"><b>${fmtDateLong(dd)}</b></div><button class="btn sm" data-a="gotoDay" data-d="${dd}">Ouvrir le jour</button></div>${gapBox}
