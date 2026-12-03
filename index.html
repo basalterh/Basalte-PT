@@ -417,6 +417,12 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .tplg.miss span{color:rgba(248,113,113,.8)}
 .wk-col .blk{z-index:1}
 .bh{font-weight:500;opacity:.75}
+
+/* Flèches de navigation : largeur du libellé fixe, pour qu'elles ne bougent plus d'un mois à l'autre */
+.datenav .navlabel{flex:none!important;text-align:center;overflow:hidden;text-overflow:ellipsis}
+.datenav.dm .navlabel{width:9.6em}
+.datenav.dw .navlabel{width:20.5em}
+@media (max-width:860px){.datenav.dm .navlabel{width:5.6em}.datenav.dw .navlabel{width:7.4em}}
 </style>
 </head>
 <body>
@@ -1259,7 +1265,7 @@ function viewRange() {
 }
 function viewLabel() {
   const x = PT.pdate(V.date);
-  if (V.view === 'month') return `${PT.MONTHS[x.getMonth()]} ${x.getFullYear()}`;
+  if (V.view === 'month') { const mn = PT.MONTHS[x.getMonth()]; return `${isMobile() ? ['Janv.', 'Févr.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.'][x.getMonth()] : mn} ${isMobile() ? String(x.getFullYear()).slice(2) : x.getFullYear()}`; }
   if (V.view === 'recap') return 'Récapitulatif';
   const [a, b] = viewRange(), pa = PT.pdate(a), pb = PT.pdate(b);
   const m3 = d => PT.MONTHS[d.getMonth()].slice(0, 3).toLowerCase();
@@ -1283,7 +1289,7 @@ function render() {
   root.innerHTML = `
   <header class="top">
     <div class="logo"><img class="lg-full" alt="Basalte Évolution" src="${LOGO_FULL}"><img class="lg-mark" alt="Basalte Évolution" src="${LOGO_MARK}"><b>PT</b></div>
-    ${V.view === 'recap' ? `<div class="navlabel">${viewLabel()}</div>` : `<div class="datenav"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel ellip">${viewLabel()}</div><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>
+    ${V.view === 'recap' ? `<div class="navlabel">${viewLabel()}</div>` : `<div class="datenav ${V.view === 'month' ? 'dm' : 'dw'}"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel ellip">${viewLabel()}</div><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>
     <button class="btn icon today" data-a="nav" data-n="0" title="Aujourd'hui" aria-label="Aujourd'hui">${ICON_TODAY}</button>`}
     <div class="spacer"></div>
     ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}</button>` : ''}
