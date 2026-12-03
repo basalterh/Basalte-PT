@@ -736,6 +736,22 @@ const weekHours = (S, empId, anyDate, f) => { const m = mondayOf(anyDate); retur
 // Heures contractuelles hebdo : fiche de l'employé, sinon réglage général
 const contractMins = (S, emp) => (emp && emp.contractWeekMins) || null;
 const thresholdMins = (S, emp) => contractMins(S, emp) || S.settings.defaultWeekMins || 0;
+// Contrats annualisés : seuil mensuel = heures du mois de la fiche (RH : champ « heures »), sinon heures/sem × 52 ÷ 12 (35 h → 151,67 h)
+const monthMins = (S, emp) => (emp && emp.contractMonthMins) || Math.round(thresholdMins(S, emp) * 52 / 12);
+const monthsOf = (from, to) => { const out = []; let d = pdate(from.slice(0, 7) + '-01'); const end = pdate(to);
+  while (d <= end) { const ms = dstr(new Date(d.getFullYear(), d.getMonth(), 1)), me = dstr(new Date(d.getFullYear(), d.getMonth() + 1, 0)); out.push({ ym: ms.slice(0, 7), from: ms, to: me }); d = new Date(d.getFullYear(), d.getMonth() + 1, 1); } return out; };
+const daysBetween = (a, b) => Math.round((pdate(b) - pdate(a)) / 86400000) + 1;
+// Rapport mois par mois : seules les périodes couvrant des mois ENTIERS comptent ; mois partiel de contrat (entrée / sortie en cours de mois) = seuil au prorata des jours
+function monthlyReport(S, empId, from, to) {
+  const emp = S.employees[empId], full = monthMins(S, emp);
+  return monthsOf(from, to).map(m => {
+    if (from > m.from || to < m.to) return { ...m, skipped: true };
+    const es = emp && emp.contractFrom && emp.contractFrom > m.from ? emp.contractFrom : m.from, ee = emp && emp.contractTo && emp.contractTo < m.to ? emp.contractTo : m.to;
+    if (es > ee) return { ...m, skipped: true, none: true };
+    const f = daysBetween(es, ee) / daysBetween(m.from, m.to), seuil = Math.round(full * f), h = hours(S, empId, m.from, m.to);
+    return { ...m, worked: h.total, seuil, prorata: f < 1 ? f : null, over: Math.max(0, h.total - seuil) };
+  });
+}
 
 // Rapport semaine par semaine : travaillées, seuil, heures supp
 function weeklyReport(S, empId, from, to) {
@@ -1014,7 +1030,7 @@ function oldWindow(e) {
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
   hoursDetail, weekendFill, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
-  contractMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
+  contractMins, monthMins, monthlyReport, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
 })();
 if (typeof module !== 'undefined') module.exports = PT;
@@ -1811,12 +1827,12 @@ ACT.addSlotSave = async () => {
 /* ── Fiche employé ── */
 ACT.newEmp = () => {
   const used = new Set(Object.values(S_().employees).map(e => e.color));
-  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractFrom: '', contractTo: '', contrat: '', rhId: null, memberships: [{ site: 'BE1', pole: 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
+  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractHM: '', contractFrom: '', contractTo: '', contrat: '', rhId: null, memberships: [{ site: 'BE1', pole: 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
 };
 ACT.editEmp = (d, t, ev) => {
   ev && ev.stopPropagation();
   const S = S_(), e = S.employees[d.id]; if (!e) return;
-  openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '', contractFrom: e.contractFrom || '', contractTo: e.contractTo || '', contrat: e.contrat || '', rhId: e.rhId || null,
+  openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '', contractHM: e.contractMonthMins ? +(e.contractMonthMins / 60).toFixed(2) : '', contractFrom: e.contractFrom || '', contractTo: e.contractTo || '', contrat: e.contrat || '', rhId: e.rhId || null,
     memberships: (e.memberships || []).map(m => ({ ...m })),
     shifts: Object.values(S.shifts).filter(s => s.empId === e.id).sort((a, b) => a.day - b.day || PT.t2m(a.start) - PT.t2m(b.start)).map(s => ({ ...s, cycle: PT.cycleToValue(s.cycle) })),
     absences: Object.values(S.absences).filter(a => a.empId === e.id).map(a => ({ ...a })) });
@@ -1825,7 +1841,7 @@ function openEmp(draft) { ST.emp = draft; ST.empEl = openModal({ title: '', body
 function empSync() {
   const el = ST.empEl, D = ST.emp; if (!el) return;
   if ($('#ef_nom', el)) {   // onglet Identité affiché
-    D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.contractFrom = $('#ef_cf', el).value; D.contractTo = $('#ef_ct', el).value; D.contrat = $('#ef_ctr', el).value; D.active = $('#ef_act', el).checked;
+    D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.contractHM = $('#ef_hm', el).value; D.contractFrom = $('#ef_cf', el).value; D.contractTo = $('#ef_ct', el).value; D.contrat = $('#ef_ctr', el).value; D.active = $('#ef_act', el).checked;
     $$('[data-ms]', el).forEach(r => { const i = +r.dataset.ms; D.memberships[i] = { site: $('.ms-s', r).value, pole: $('.ms-p', r).value, poste: $('.ms-t', r).value }; });
   }
   $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.poste = pl[2] || null; s.day = +$('.sh-d', r).value;
@@ -1842,6 +1858,7 @@ function empRender() {
   if (tab === 'id') body = `<div class="row"><div class="grow fg"><label class="f">Nom</label><input id="ef_nom" value="${esc(D.nom)}"></div><div class="grow fg"><label class="f">Prénom</label><input id="ef_prenom" value="${esc(D.prenom)}"></div></div>
     <div class="fg"><label class="f">Couleur</label><div class="pal">${PT.PALETTE.map(c => `<i style="background:${c}" class="${c === D.color ? 'on' : ''}" data-a="empColor" data-c="${c}"></i>`).join('')}</div></div>
     <div class="row"><div class="grow fg"><label class="f">Heures par semaine (contrat)</label><input id="ef_h" type="number" step="0.5" min="0" placeholder="Réglage général : ${PT.fmtH(S_().settings.defaultWeekMins)}" value="${esc(D.contractH)}"></div>
+      <div class="grow fg"><label class="f">Heures par mois (annualisé)</label><input id="ef_hm" type="number" step="0.01" min="0" placeholder="${PT.fmtH(Math.round((+D.contractH > 0 ? +D.contractH * 60 : S_().settings.defaultWeekMins) * 52 / 12))} (calculé)" value="${esc(D.contractHM)}"></div>
       <label class="row" style="margin-top:8px"><input type="checkbox" id="ef_act" ${D.active ? 'checked' : ''}> Actif·ve</label></div>
     <div class="fg"><label class="f">Contrat (CDD) — facultatif</label><div class="row"><div class="grow"><input type="date" id="ef_cf" value="${esc(D.contractFrom)}" aria-label="Début de contrat"></div><span class="muted">→</span><div class="grow"><input type="date" id="ef_ct" value="${esc(D.contractTo)}" aria-label="Fin de contrat"></div></div>
       <div class="small muted" style="margin-top:4px">En dehors de ces dates, la personne apparaît grisée dans le planning et ne compte aucune heure. Laisse vide pour un CDI.</div></div>
@@ -1920,7 +1937,7 @@ ACT.empSave = () => {
   const id = D.id || PT.uid('p');
   Store.run((tx) => {
     tx.put('employees', id, { nom: D.nom.trim(), prenom: D.prenom.trim(), color: D.color, active: D.active, memberships: D.memberships.map(m => ({ ...m })),
-      contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null, contractFrom: D.contractFrom || null, contractTo: D.contractTo || null, contrat: D.contrat.trim() || null, rhId: D.rhId || null });
+      contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null, contractMonthMins: D.contractHM !== '' && +D.contractHM > 0 ? Math.round(+D.contractHM * 60) : null, contractFrom: D.contractFrom || null, contractTo: D.contractTo || null, contrat: D.contrat.trim() || null, rhId: D.rhId || null });
     const keepS = new Set(D.shifts.filter(s => s.id).map(s => s.id));
     Object.values(S.shifts).filter(s => s.empId === id && !keepS.has(s.id)).forEach(s => removeShift(tx, S, s));
     D.shifts.forEach(s => {
@@ -2069,11 +2086,11 @@ function rhPoleGuess(e) {
   return 'ACCUEIL';
 }
 const rhFields = r => ({ nom: String(r.nom || '').trim(), prenom: String(r.prenom || '').trim(), contractFrom: r.entree || null, contractTo: r.sortie || null,
-  contractWeekMins: +r.heuresSem > 0 ? Math.round(+r.heuresSem * 60) : null, contrat: r.contrat || null });
-const RHF = ['nom', 'prenom', 'contractFrom', 'contractTo', 'contractWeekMins', 'contrat'];
-const RHF_LABEL = { nom: 'Nom', prenom: 'Prénom', contractFrom: "Date d'entrée", contractTo: 'Date de sortie', contractWeekMins: 'Heures / semaine', contrat: 'Type de contrat' };
+  contractWeekMins: +r.heuresSem > 0 ? Math.round(+r.heuresSem * 60) : null, contractMonthMins: +r.heures > 0 ? Math.round(+r.heures * 60) : null, contrat: r.contrat || null });
+const RHF = ['nom', 'prenom', 'contractFrom', 'contractTo', 'contractWeekMins', 'contractMonthMins', 'contrat'];
+const RHF_LABEL = { nom: 'Nom', prenom: 'Prénom', contractFrom: "Date d'entrée", contractTo: 'Date de sortie', contractWeekMins: 'Heures / semaine', contractMonthMins: 'Heures / mois', contrat: 'Type de contrat' };
 const rhD = d => { const x = PT.pdate(d); return `${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 4).toLowerCase()} ${x.getFullYear()}`; };
-const rhVal = (k, v) => v == null || v === '' ? '—' : k === 'contractWeekMins' ? PT.fmtH(v) : (k === 'contractFrom' || k === 'contractTo') ? rhD(v) : esc(v);
+const rhVal = (k, v) => v == null || v === '' ? '—' : (k === 'contractWeekMins' || k === 'contractMonthMins') ? PT.fmtH(v) : (k === 'contractFrom' || k === 'contractTo') ? rhD(v) : esc(v);
 function rhDiffs(r, pe) {
   const f = rhFields(r);
   return RHF.filter(k => (k === 'nom' || k === 'prenom') ? PT.norm(f[k]) !== PT.norm(pe[k]) : (f[k] || null) !== (pe[k] || null)).map(k => ({ k, rh: f[k], pt: pe[k] == null ? null : pe[k] }));
@@ -2178,7 +2195,7 @@ ACT.rhApply = () => {
       if (p.kind === 'new') {
         const id = PT.uid('p'), pole = ST.rhPole[r.id], sites = rhSiteList(R, r), post = (_arr(r.fonctions)[0] || {}).label || '';
         tx.put('employees', id, { nom: f.nom, prenom: f.prenom, color: nextColor(), active: true, memberships: (sites.length ? sites : ['BE1']).map(site => ({ site, pole, poste: post })),
-          contractWeekMins: f.contractWeekMins, contractFrom: f.contractFrom, contractTo: f.contractTo, contrat: f.contrat, rhId: r.id });
+          contractWeekMins: f.contractWeekMins, contractMonthMins: f.contractMonthMins, contractFrom: f.contractFrom, contractTo: f.contractTo, contrat: f.contrat, rhId: r.id });
         map[r.id] = id; nP++; return;
       }
       const cur = { ...S.employees[p.pe.id] }; cur.rhId = r.id;
@@ -2230,7 +2247,7 @@ ACT.rhFindPick = d => {
   if (ST.rfEl) ST.rfEl.remove();
   if (ex) return ACT.editEmp({ id: ex.id });
   const f = rhFields(r), used = new Set(Object.values(S.employees).map(e => e.color)), sites = rhSiteList(R, r), pole = rhPoleGuess(r), post = (_arr(r.fonctions)[0] || {}).label || '';
-  openEmp({ id: null, nom: f.nom, prenom: f.prenom, color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: f.contractWeekMins ? f.contractWeekMins / 60 : '',
+  openEmp({ id: null, nom: f.nom, prenom: f.prenom, color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: f.contractWeekMins ? f.contractWeekMins / 60 : '', contractHM: f.contractMonthMins ? +(f.contractMonthMins / 60).toFixed(2) : '',
     contractFrom: f.contractFrom || '', contractTo: f.contractTo || '', contrat: f.contrat || '', rhId: r.id,
     memberships: (sites.length ? sites : ['BE1']).map(site => ({ site, pole, poste: post })), shifts: [], absences: [] });
 };
@@ -2246,23 +2263,24 @@ function rcRows() {
   const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps();
   return list.map(e => {
     const h = PT.hours(S, e.id, from, to, f), wr = PT.weeklyReport(S, e.id, from, to), rb = PT.recupBalance(S, e.id, from, to);
-    return { e, h, over: wr.reduce((s, w) => s + w.over, 0), rb, weeks: wr };
+    const mr = PT.monthlyReport(S, e.id, from, to), mo = mr.filter(m => !m.skipped);
+    return { e, h, over: wr.reduce((s, w) => s + w.over, 0), overM: mo.reduce((s, m) => s + m.over, 0), nM: mo.length, rb, weeks: wr, months: mr };
   });
 }
 function recapHtml() {
-  const R = ST.rc, rows = rcRows(), tot = rows.reduce((a, r) => ({ own: a.own + r.h.own, taken: a.taken + r.h.taken, total: a.total + r.h.total, over: a.over + r.over, dues: a.dues + r.h.dues }), { own: 0, taken: 0, total: 0, over: 0, dues: 0 });
+  const R = ST.rc, rows = rcRows(), tot = rows.reduce((a, r) => ({ own: a.own + r.h.own, taken: a.taken + r.h.taken, total: a.total + r.h.total, over: a.over + r.over, overM: a.overM + r.overM, dues: a.dues + r.h.dues }), { own: 0, taken: 0, total: 0, over: 0, overM: 0, dues: 0 });
   const presets = [['week', 'Semaine'], ['month', 'Mois'], ['quarter', 'Trimestre'], ['year', 'Année'], ['custom', 'Perso']];
   return `<div class="pad">
     <div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
       <input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">
       <div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>
-    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Heures sup.</th><th class="num">À rendre</th><th class="num">Solde récup.</th></tr></thead><tbody>
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup. semaine</th><th class="num">Sup. mois</th><th class="num">À rendre</th><th class="num">Solde récup.</th></tr></thead><tbody>
     ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
       <td class="num" data-tip="own|${r.e.id}">${PT.fmtH(r.h.own)}</td><td class="num" data-tip="taken|${r.e.id}">${PT.fmtH(r.h.taken)}</td><td class="num" data-tip="total|${r.e.id}"><b>${PT.fmtH(r.h.total)}</b></td>
-      <td class="num ${r.over ? 'over' : ''}" data-tip="over|${r.e.id}">${r.over ? '+' + PT.fmtH(r.over) : '—'}</td><td class="num" data-tip="dues|${r.e.id}">${r.h.dues ? PT.fmtH(r.h.dues) : '—'}</td>
+      <td class="num ${r.over ? 'over' : ''}" data-tip="over|${r.e.id}">${r.over ? '+' + PT.fmtH(r.over) : '—'}</td><td class="num ${r.overM ? 'over' : ''}" data-tip="overm|${r.e.id}">${r.nM ? (r.overM ? '+' + PT.fmtH(r.overM) : '—') : '<span class="faint">n/a</span>'}</td><td class="num" data-tip="dues|${r.e.id}">${r.h.dues ? PT.fmtH(r.h.dues) : '—'}</td>
       <td class="num ${r.rb.balance > 0 ? 'pos' : r.rb.balance < 0 ? 'neg' : ''}" data-tip="bal|${r.e.id}">${r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '—'}</td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.own)}</td><td class="num">${PT.fmtH(tot.taken)}</td><td class="num"><b>${PT.fmtH(tot.total)}</b></td><td class="num over">${tot.over ? '+' + PT.fmtH(tot.over) : '—'}</td><td class="num">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td></td></tr></tbody></table></div>
-    <p class="small muted" style="margin-top:10px">« Heures réelles » = ses créneaux non remplacés. « Heures en plus » = créneaux pris à d'autres (échanges inclus). « Heures sup. » = dépassement du seuil hebdomadaire (fiche ou réglage général), calculé semaine entière lundi→dimanche tous sites confondus. « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
+    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.own)}</td><td class="num">${PT.fmtH(tot.taken)}</td><td class="num"><b>${PT.fmtH(tot.total)}</b></td><td class="num over">${tot.over ? '+' + PT.fmtH(tot.over) : '—'}</td><td class="num over">${tot.overM ? '+' + PT.fmtH(tot.overM) : '—'}</td><td class="num">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td></td></tr></tbody></table></div>
+    <p class="small muted" style="margin-top:10px">« Heures réelles » = ses créneaux non remplacés. « Heures en plus » = créneaux pris à d'autres (échanges inclus). « Sup. semaine » = dépassement du seuil hebdomadaire (ex. 35 h), semaine entière lundi→dimanche tous sites confondus. « Sup. mois » = dépassement du seuil mensuel du contrat annualisé (ex. 151,67 h), calculé sur les mois entiers de la période (« n/a » = aucun mois entier dans la période). « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
 }
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(V.date || PT.today()), p = d.p; R.preset = p;
@@ -2275,7 +2293,7 @@ ACT.rcPreset = d => {
 ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.rc.to < ST.rc.from) ST.rc.to = ST.rc.from; render(); };
 ACT.rcCsv = () => {
   const rows = rcRows(), f = n => (n / 60).toFixed(2).replace('.', ',');
-  const csv = ['Personne;Heures réelles;Heures en plus;Total;Heures sup;A rendre;Solde recup'].concat(rows.map(r => [full(r.e), f(r.h.own), f(r.h.taken), f(r.h.total), f(r.over), f(r.h.dues), f(r.rb.balance)].join(';'))).join('\n');
+  const csv = ['Personne;Heures réelles;Heures en plus;Total;Sup semaine;Sup mois;A rendre;Solde recup'].concat(rows.map(r => [full(r.e), f(r.h.own), f(r.h.taken), f(r.h.total), f(r.over), r.nM ? f(r.overM) : '', f(r.h.dues), f(r.rb.balance)].join(';'))).join('\n');
   fileDownload(`recap_${ST.rc.from}_${ST.rc.to}.csv`, '﻿' + csv, 'text/csv');
 };
 ACT.rcDetail = d => {
@@ -2283,9 +2301,12 @@ ACT.rcDetail = d => {
   const rec = Object.values(S.recups).filter(r => r.empId === e.id && r.date >= R.from && r.date <= R.to).sort((a, b) => a.date.localeCompare(b.date));
   ST.rcEmp = e.id;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
-    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem.</span><span class="chip ${rb.over ? 'warn' : ''}">Heures sup. : ${PT.fmtH(rb.over)}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span><span class="chip ${rb.balance > 0 ? 'ok' : rb.balance < 0 ? 'bad' : ''}">Solde : ${PT.fmtHs(rb.balance)}</span></div>
+    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${rb.over ? 'warn' : ''}">Sup. semaine : ${PT.fmtH(rb.over)}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span><span class="chip ${rb.balance > 0 ? 'ok' : rb.balance < 0 ? 'bad' : ''}">Solde : ${PT.fmtHs(rb.balance)}</span></div>
     <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup.</th></tr></thead><tbody>
     ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b></td><td class="num ${w.over ? 'over' : ''}">${w.over ? '+' + PT.fmtH(w.over) : '—'}</td></tr>`).join('')}</tbody></table>
+    <h4 style="margin:16px 0 8px">Mois entiers (contrat annualisé)</h4>
+    <table class="tbl"><thead><tr><th>Mois</th><th class="num">Heures</th><th class="num">Seuil du mois</th><th class="num">Sup. mois</th></tr></thead><tbody>
+    ${PT.monthlyReport(S, e.id, R.from, R.to).filter(m => !m.skipped).map(m => `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num"><b>${PT.fmtH(m.worked)}</b></td><td class="num">${PT.fmtH(m.seuil)}${m.prorata ? ' <span class="muted">(prorata)</span>' : ''}</td><td class="num ${m.over ? 'over' : ''}">${m.over ? '+' + PT.fmtH(m.over) : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Aucun mois entier dans la période choisie.</td></tr>'}</tbody></table>
     <h4 style="margin:16px 0 8px">Récupérations</h4>
     ${rec.map(r => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(r.date)}</b> · ${PT.fmtH(r.mins)} <span class="muted small">${esc(r.note || '')}</span></div><button class="x" data-a="rcDelRecup" data-id="${r.id}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune récupération posée sur la période.</div>'}
     <div class="row wrap" style="margin-top:8px"><input type="date" id="rcr_d" style="width:150px" value="${R.to}"><input type="number" id="rcr_h" style="width:100px" step="0.25" min="0.25" placeholder="Heures"><input id="rcr_n" placeholder="Note (optionnel)" style="flex:1;min-width:120px"><button class="btn" data-a="rcAddRecup">Poser</button></div>
@@ -2604,12 +2625,12 @@ function pdfPlan(doc, from, to, scope) {
 function pdfRecap(doc, from, to, scope) {
   const saved = ST.rc.from, savedT = ST.rc.to; ST.rc.from = from; ST.rc.to = to; const rows = rcRows(); ST.rc.from = saved; ST.rc.to = savedT;
   pdfHead(doc, `Récapitulatif des heures - ${fmtDate(from)} au ${fmtDate(to)}`, scope);
-  const cols = [['Personne', 70], ['Heures réelles', 35], ['Heures en plus', 35], ['Total', 35], ['Heures sup.', 35], ['A rendre', 30], ['Solde récup.', 35]];
+  const cols = [['Personne', 70], ['Heures réelles', 35], ['Heures en plus', 35], ['Total', 35], ['Sup. semaine', 30], ['Sup. mois', 30], ['A rendre', 28], ['Solde récup.', 35]];
   let y = 24; const hd = () => { doc.setFillColor(30, 43, 77); doc.rect(10, y, 277, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(n), i ? x + w - 2 : x + 2, y + 5.4, { align: i ? 'right' : 'left' }); x += w; }); y += 8; doc.setTextColor(0); }; hd();
   rows.forEach(r => {
     if (y > 192) { doc.addPage(); y = 14; hd(); }
-    const v = [full(r.e), PT.fmtH(r.h.own), PT.fmtH(r.h.taken), PT.fmtH(r.h.total), r.over ? '+' + PT.fmtH(r.over) : '-', r.h.dues ? PT.fmtH(r.h.dues) : '-', r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '-'];
+    const v = [full(r.e), PT.fmtH(r.h.own), PT.fmtH(r.h.taken), PT.fmtH(r.h.total), r.over ? '+' + PT.fmtH(r.over) : '-', r.nM ? (r.overM ? '+' + PT.fmtH(r.overM) : '-') : 'n/a', r.h.dues ? PT.fmtH(r.h.dues) : '-', r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '-'];
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setDrawColor(210); doc.line(10, y + 7, 287, y + 7);
     doc.setFillColor(...hexRgb(r.e.color)); doc.circle(12, y + 3.6, 1.2, 'F');
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(v[i]), i ? x + w - 2 : x + 6, y + 5, { align: i ? 'right' : 'left' }); x += w; }); y += 7;
@@ -2650,6 +2671,11 @@ function rcTip(kind, id) {
     t += `<div class="muted" style="margin-bottom:4px">Seuil : ${PT.fmtH(seuil)} par semaine</div>`;
     t += w.length ? w.map(x => ln(`Semaine du ${fmtDate(x.week)}`, x.over, `<span class="muted"> · ${PT.fmtH(x.worked)} faites</span>`)).join('') : '<div class="muted">Aucun dépassement.</div>';
     t += `<div class="tp-f">Heures au-dessus du seuil, semaine par semaine</div>`;
+  } else if (kind === 'overm') {
+    const mr = PT.monthlyReport(S, id, R.from, R.to).filter(x => !x.skipped);
+    t += `<div class="muted" style="margin-bottom:4px">Seuil : ${PT.fmtH(PT.monthMins(S, e))} par mois (contrat annualisé)</div>`;
+    t += mr.length ? mr.map(x => ln(`${PT.MONTHS[+x.ym.slice(5) - 1]} ${x.ym.slice(0, 4)}`, x.over, `<span class="muted"> · ${PT.fmtH(x.worked)} faites / ${PT.fmtH(x.seuil)}${x.prorata ? ' (prorata)' : ''}</span>`)).join('') : '<div class="muted">Aucun mois entier dans la période : choisis « Mois », « Trimestre » ou « Année ».</div>';
+    t += `<div class="tp-f">Heures au-dessus du seuil mensuel, mois par mois</div>`;
   } else if (kind === 'dues') {
     t += d.dues.length ? d.dues.map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('') : '';
     t += `<div class="tp-f">Heures de ses shifts faites par d'autres : à lui rendre</div>`;
