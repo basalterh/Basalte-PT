@@ -444,6 +444,12 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 
 .fpb{position:relative}
 .fpn{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#06201f;font:700 10px/16px inherit;font-style:normal;text-align:center;padding:0 3px}
+
+.undobar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + var(--sb));z-index:60;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:8px 8px 8px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:13px}
+.undobar .ub-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:760px){.undobar{bottom:calc(128px + var(--sb))}}
+.ub-blk{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}.ub-blk ul{margin:4px 0 0;padding-left:18px}.ub-blk li{margin:4px 0}
+.ub-h{font-weight:700;font-size:13px}.ub-blk.bad .ub-h{color:#ef6a6a}.ub-blk.warn .ub-h{color:#e8b03a}.ub-blk.ok .ub-h{color:#4cc38a}
 </style>
 </head>
 <body>
@@ -571,7 +577,7 @@ function inContract(S, empId, date) {
 
 /* ── 1.9 Rotation week-end sans fin : les week-ends sont créés au fil du temps ── */
 const WK_HORIZON_DAYS = 182;
-function weekendFill(S, tx, cfg, from, to) {
+function weekendFill(S, tx, cfg, from, to, only) {
   const rot = (cfg.rotation || []).filter(id => S.employees[id]); if (!rot.length || !cfg.startDate) return 0;
   let sat = cfg.startDate; while (dow(sat) !== 5) sat = addDays(sat, 1);
   let conflicts = 0;
@@ -583,10 +589,28 @@ function weekendFill(S, tx, cfg, from, to) {
     [['sam', sat, cfg.samStart, cfg.samEnd, 's'], ['dim', dim, cfg.dimStart, cfg.dimEnd, 'd']].forEach(([key, date, a, b, c]) => {
       if (cfg[key] === false || date < from || !inContract(S, who, date)) return;
       conflicts += conflictsFor(S, who, date, a, b).length;
-      tx.put('extras', `w_${cfg.site}_${cfg.pole}_${date}_${c}`, { empId: who, site: cfg.site, pole: cfg.pole, date, start: a, end: b, tag: 'weekend' });
+      const xid = `w_${cfg.site}_${cfg.pole}_${date}_${c}`;
+      if (only && (who !== only.empId || S.extras[xid])) return;   // remplissage ciblé : jamais d'écrasement d'un week-end existant
+      tx.put('extras', xid, { empId: who, site: cfg.site, pole: cfg.pole, date, start: a, end: b, tag: 'weekend' });
+      if (only) only.n = (only.n || 0) + 1;
     });
   }
   return conflicts;
+}
+// CDD prolongé (ou début avancé) : crée les week-ends de la rotation tombés dans les dates ajoutées
+function weekendRefill(S, tx, empId, from, to) {
+  const only = { empId, n: 0 }, hz = addDays(today(), WK_HORIZON_DAYS);
+  Object.values(S.weekends || {}).filter(c => (c.rotation || []).includes(empId) && c.startDate).forEach(c => {
+    const end = c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7), lim = to && to < end ? to : end;
+    if (from <= lim) weekendFill(S, tx, c, from, lim < hz ? lim : hz, only);
+  });
+  return only.n;
+}
+function weekendRefillContract(S, tx, empId, oldFrom, oldTo, newFrom, newTo) {
+  let n = 0;
+  if (oldTo && (!newTo || newTo > oldTo)) n += weekendRefill(S, tx, empId, addDays(oldTo, 1), newTo || null);
+  if (oldFrom && (!newFrom || newFrom < oldFrom)) n += weekendRefill(S, tx, empId, newFrom || '1970-01-01', addDays(oldFrom, -1));
+  return n;
 }
 function weekendPending(S, today) {
   const hz = addDays(today, WK_HORIZON_DAYS);
@@ -1043,7 +1067,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, weekendFill, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthlyReport, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -1104,13 +1128,37 @@ const Store = (() => {
       a.push(h); lsSet(LS_HIST, JSON.stringify(a.slice(-300)));
     }
   }
-  function run(fn) {
-    const ops = {}, logs = [];
-    const tx = PT.makeTx(S, (p, o) => { ops[p] = o === null ? null : clone(o); }, t => logs.push(t));
+  /* Annulation de la dernière opération groupée : on garde l'état d'avant de chaque document touché.
+     Elle disparaît dès qu'une autre modification est faite (pour ne jamais écraser du travail plus récent). */
+  let lastOp = null;
+  function run(fn, opts) {
+    const ops = {}, logs = [], before = {};
+    const base = PT.makeTx(S, (p, o) => { ops[p] = o === null ? null : clone(o); }, t => logs.push(t));
+    const keep = (col, id) => { const p = col + '/' + id; if (!(p in before)) before[p] = S[col] && S[col][id] ? clone(S[col][id]) : null; };
+    const tx = { put(col, id, obj) { keep(col, id); return base.put(col, id, obj); }, del(col, id) { keep(col, id); return base.del(col, id); }, log: base.log };
     const r = fn(tx, S);
     flush(ops, logs);
+    if (opts && opts.undo && Object.keys(ops).length) lastOp = { label: opts.undo, before, t: Date.now() };
+    else if (!(opts && opts.keepUndo)) lastOp = null;
     return r;
   }
+  function undoInfo() {
+    if (!lastOp) return null;
+    const items = Object.entries(lastOp.before).map(([p, b]) => {
+      const i = p.indexOf('/'), col = p.slice(0, i), id = p.slice(i + 1), now = S[col] && S[col][id] || null;
+      return { col, id, kind: b === null ? 'create' : now ? 'modify' : 'delete', before: b, now };
+    }).filter(x => x.kind !== 'modify' || JSON.stringify({ ...x.before, id: 0 }) !== JSON.stringify({ ...x.now, id: 0 }));
+    return { label: lastOp.label, t: lastOp.t, items };
+  }
+  function undoLast() {
+    const o = lastOp; if (!o) return 0; lastOp = null; let n = 0;
+    run(tx => {
+      Object.entries(o.before).forEach(([p, v]) => { const i = p.indexOf('/'), col = p.slice(0, i), id = p.slice(i + 1); if (v === null) tx.del(col, id); else tx.put(col, id, clone(v)); n++; });
+      tx.log('Opération annulée : ' + o.label);
+    });
+    emit(); return n;
+  }
+  function dropUndo() { lastOp = null; }
   function flush(ops, logs) {
     if (!Object.keys(ops).length && !logs.length) return;
     persistLocal();
@@ -1209,7 +1257,7 @@ const Store = (() => {
   return {
     get S() { return S; }, get user() { return user; }, get mode() { return mode; }, get last() { return last; },
     sub: f => subs.push(f), onWarn: f => { warnFn = f; },
-    readRH, run, setSettings, exportJSON, importJSON, replaceAll, loadLocal, hasFirebase, initFirebase, onAuth, signIn, signOut, goOnline,
+    readRH, run, undoInfo, undoLast, dropUndo, setSettings, exportJSON, importJSON, replaceAll, loadLocal, hasFirebase, initFirebase, onAuth, signIn, signOut, goOnline,
     commitMigration, history, loadOldRaw, setLocalMode() { mode = 'local'; user = 'local'; }
   };
 })();
@@ -1369,6 +1417,7 @@ function render() {
       <div style="margin-top:6px">${Store.mode === 'online' ? '● En ligne · ' + esc(Store.user) : '○ Local (hors-ligne)'}${last ? `<br>Dernière modif. : ${esc(new Date(last.t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))} par ${esc(last.user)}` : ''}</div></div>
   </aside>
   <main class="main" id="main">${mainHtml()}</main>
+  ${undoBar()}
   <nav class="bottom">
     <button data-a="toggleVm" aria-label="Planning" title="Planning : choisir l'affichage" class="${['week', 'month'].includes(V.view) ? 'on' : ''}">${NAVI.week}</button>
     <button data-a="view" data-v="recap" aria-label="Récap" title="Récap des heures" class="${V.view === 'recap' ? 'on' : ''}">${NAVI.recap}</button>
@@ -1950,6 +1999,7 @@ ACT.empSave = () => {
   for (const s of D.shifts) if (PT.t2m(s.end, true) <= PT.t2m(s.start)) return toast('Un créneau a une fin avant son début');
   if (D.contractFrom && D.contractTo && D.contractTo < D.contractFrom) return toast('La fin de contrat est avant le début');
   const id = D.id || PT.uid('p');
+  const old = D.id && S.employees[D.id] ? S.employees[D.id] : null, op = {}; let nW = 0;
   Store.run((tx) => {
     tx.put('employees', id, { nom: D.nom.trim(), prenom: D.prenom.trim(), color: D.color, active: D.active, memberships: D.memberships.map(m => ({ ...m })),
       contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null, contractMonthMins: D.contractHM !== '' && +D.contractHM > 0 ? Math.round(+D.contractHM * 60) : null, contractFrom: D.contractFrom || null, contractTo: D.contractTo || null, contrat: D.contrat.trim() || null, rhId: D.rhId || null });
@@ -1963,9 +2013,11 @@ ACT.empSave = () => {
     const keepA = new Set(D.absences.filter(a => a.id).map(a => a.id));
     Object.values(S.absences).filter(a => a.empId === id && !keepA.has(a.id)).forEach(a => tx.del('absences', a.id));
     D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null }));
+    if (old) nW = PT.weekendRefillContract(S, tx, id, old.contractFrom || null, old.contractTo || null, D.contractFrom || null, D.contractTo || null);
+    if (nW) { op.undo = `Fiche de ${D.prenom} ${D.nom} : contrat prolongé, ${nW} week-end(s) ajouté(s) selon la rotation`; tx.log(`Contrat prolongé : ${nW} week-end(s) ajouté(s) pour ${D.prenom} ${D.nom}`); }
     tx.log(`${D.id ? 'Fiche modifiée' : 'Fiche créée'} : ${D.nom} ${D.prenom}`);
-  });
-  ST.empEl.remove(); ST.empTab = 'id'; toast('Fiche enregistrée'); render();
+  }, op);
+  ST.empEl.remove(); ST.empTab = 'id'; toast(nW ? `Fiche enregistrée — ${nW} week-end(s) ajouté(s) selon la rotation` : 'Fiche enregistrée', nW ? 5000 : undefined); render();
 };
 ACT.empDelete = async () => {
   const D = ST.emp;
@@ -2037,7 +2089,7 @@ ACT.wkApply = () => {
     conflicts = PT.weekendFill(S, tx, cfg, W.startDate, hz);
     tx.put('weekends', `${W.site}_${W.pole}`, cfg);
     tx.log(`Rotation week-end appliquée (sans fin) : ${W.site} ${poleLabel(W.pole)}, ${W.rotation.length} personne(s) à partir du ${W.startDate}`);
-  });
+}, { undo: `Rotation week-end ${W.site} ${poleLabel(W.pole)} à partir du ${W.startDate}` });
   ST.wkEl.remove(); toast(conflicts ? `Rotation appliquée — ⚠ ${conflicts} conflit(s) d'horaire à vérifier` : 'Rotation appliquée, elle continue sans fin', 4500); render();
 };
 
@@ -2081,12 +2133,50 @@ ACT.chApply = async () => {
       if (copy) tx.put('shifts', PT.uid('s'), { ...x, start: a || x.start, end: b || x.end, from: f.date, to: x.to || null });
     });
     tx.log(`Nouveau planning au ${f.date} : ${m.length} shift(s) ${copy ? 'arrêtés et recréés' : 'arrêtés'}${f.emp ? ' — ' + PT.nameOf(S, f.emp) : ''}${f.site ? ' — ' + f.site : ''}${f.pole ? ' — ' + f.pole : ''}${a ? ` (${a}-${b})` : ''}`);
-  });
+  }, { undo: `Nouveau planning au ${f.date} (${m.length} shift${m.length > 1 ? 's' : ''})` });
   el.remove(); toast(`${m.length} shift${m.length > 1 ? 's' : ''} mis à jour`); render();
 };
 
 /* Prolonge automatiquement les rotations week-end (au démarrage et au retour sur l'app) */
-function weekendAuto() { try { if (PT.weekendPending(S_(), PT.today()).length) Store.run(tx => PT.weekendTopUp(S_(), tx, PT.today())); } catch (e) { /* hors-ligne : sera retenté */ } }
+function weekendAuto() { try { if (PT.weekendPending(S_(), PT.today()).length) Store.run(tx => PT.weekendTopUp(S_(), tx, PT.today()), { keepUndo: true }); } catch (e) { /* hors-ligne : sera retenté */ } }
+
+
+/* ── Annuler la dernière opération groupée (avec confirmation détaillée) ── */
+function undoBar() {
+  const u = Store.undoInfo(); if (!u || !u.items.length) return '';
+  return `<div class="undobar" role="status"><span class="ub-t">↩ <b>${esc(u.label)}</b></span><button class="btn sm" data-a="undoAsk">Annuler cette opération</button><button class="btn ghost icon" data-a="undoHide" aria-label="Masquer" title="Masquer (l'opération ne pourra plus être annulée)">✕</button></div>`;
+}
+const UNDO_COL = { shifts: ['créneau récurrent', 'créneaux récurrents'], extras: ['créneau ponctuel', 'créneaux ponctuels'], exceptions: ['exception', 'exceptions'], covers: ['remplacement', 'remplacements'], exchanges: ['échange', 'échanges'], absences: ['congé', 'congés'], employees: ['fiche', 'fiches'], weekends: ['rotation week-end', 'rotations week-end'], recups: ['récupération', 'récupérations'] };
+function undoDetail(u) {
+  const S = S_(), kinds = { create: [], modify: [], delete: [] };
+  u.items.forEach(x => kinds[x.kind].push(x));
+  const who = x => { const o = x.now || x.before, id = o && o.empId || (x.col === 'employees' ? x.id : null); return id ? PT.nameOf(S, id) : ''; };
+  const block = (k, title, cls, verb) => {
+    const arr = kinds[k]; if (!arr.length) return '';
+    const byCol = {}; arr.forEach(x => (byCol[x.col] ||= []).push(x));
+    const lines = Object.entries(byCol).map(([col, xs]) => {
+      const nm = UNDO_COL[col] || [col, col], per = {}; xs.forEach(x => { const w = who(x) || '—'; per[w] = (per[w] || 0) + 1; });
+      const dates = xs.map(x => (x.now || x.before).date).filter(Boolean).sort();
+      const dr = dates.length ? ` <span class="muted">(du ${fmtDate(dates[0])} au ${fmtDate(dates[dates.length - 1])})</span>` : '';
+      const pe = Object.entries(per).sort((a, b) => b[1] - a[1]).map(([w, n]) => `${esc(w)} ${n}`).join(', ');
+      return `<li><b>${xs.length} ${nm[xs.length > 1 ? 1 : 0]}</b>${dr}<div class="muted small">${pe}</div></li>`;
+    }).join('');
+    return `<div class="ub-blk ${cls}"><div class="ub-h">${title}</div><ul>${lines}</ul></div>`;
+  };
+  return `<p>Opération : <b>${esc(u.label)}</b></p>
+    <p>Si vous confirmez, PT remet les choses <b>comme elles étaient juste avant</b> :</p>
+    ${block('create', 'Sera supprimé définitivement (créé par cette opération)', 'bad', '')}
+    ${block('modify', 'Sera remis dans son état d\'avant (modifié par cette opération)', 'warn', '')}
+    ${block('delete', 'Sera recréé (supprimé par cette opération)', 'ok', '')}
+    <p class="small muted">Rien d'autre n'est touché. Cette annulation est possible tant que vous n'avez fait aucune autre modification ; elle-même ne pourra pas être annulée. Une sauvegarde JSON avant est recommandée.</p>`;
+}
+ACT.undoAsk = () => {
+  const u = Store.undoInfo(); if (!u) return render();
+  const el = openModal({ title: 'Annuler cette opération ?', body: undoDetail(u),
+    foot: '<button class="btn" data-x="no">Non, garder</button><button class="btn bad" data-x="yes">Oui, annuler définitivement</button>' });
+  el.addEventListener('click', e => { const x = e.target.closest('[data-x]'); if (!x) return; el.remove(); if (x.dataset.x === 'yes') { const n = Store.undoLast(); toast(`Opération annulée (${n} élément${n > 1 ? 's' : ''} remis comme avant)`, 4500); render(); } });
+};
+ACT.undoHide = () => { Store.dropUndo(); render(); };
 
 /* ═══════════════════════════════════════════════════════════
    6b. LIAISON RH → PT — PT lit la base de Basalte RH (jamais l'inverse) ; tout passe par un aperçu à valider
@@ -2202,7 +2292,7 @@ ACT.rhAll = d => { rhItems(ST.rhPlan, ST.rhTab).forEach(k => { ST.rhSel[k] = d.o
 ACT.rhFld = (d, t) => { ST.rhF[d.id + '|' + d.f] = t.checked; };
 ACT.rhPole = (d, t) => { ST.rhPole[d.id] = t.value; };
 ACT.rhApply = () => {
-  const el = ST.rhEl, S = S_(), plan = ST.rhPlan, R = S_RH, map = {}; let nP = 0, nC = 0;
+  const el = ST.rhEl, S = S_(), plan = ST.rhPlan, R = S_RH, map = {}; let nP = 0, nC = 0, nW = 0; const wl = [], op = {};
   const used = new Set(Object.values(S.employees).map(e => e.color)), nextColor = () => { const c = PT.PALETTE.find(x => !used.has(x)) || PT.PALETTE[0]; used.add(c); return c; };
   Object.keys(plan.byRh).forEach(k => { map[k] = plan.byRh[k].id; });
   Store.run(tx => {
@@ -2214,9 +2304,11 @@ ACT.rhApply = () => {
           contractWeekMins: f.contractWeekMins, contractMonthMins: f.contractMonthMins, contractFrom: f.contractFrom, contractTo: f.contractTo, contrat: f.contrat, rhId: r.id });
         map[r.id] = id; nP++; return;
       }
-      const cur = { ...S.employees[p.pe.id] }; cur.rhId = r.id;
+      const prev = S.employees[p.pe.id], cur = { ...prev }; cur.rhId = r.id;
       p.diffs.forEach(d => { if (ST.rhF[r.id + '|' + d.k] !== false) cur[d.k] = f[d.k]; });
       tx.put('employees', p.pe.id, cur); map[r.id] = p.pe.id; nP++;
+      const w = PT.weekendRefillContract(S, tx, p.pe.id, prev.contractFrom || null, prev.contractTo || null, cur.contractFrom || null, cur.contractTo || null);
+      if (w) { nW += w; wl.push(`${cur.prenom} ${cur.nom} (${w})`); }
     });
     plan.conges.forEach((x, i) => {
       if (!ST.rhSel['c' + i]) return;
@@ -2224,9 +2316,11 @@ ACT.rhApply = () => {
       const pid = map[x.c.empId]; if (!pid) return;
       tx.put('absences', x.kind === 'changed' ? x.ex.id : PT.uid('a'), { empId: pid, from: x.c.start, to: x.c.end, site: null, pole: null, rhId: x.c.id }); nC++;
     });
+    if (nW) tx.log(`Contrats prolongés : ${nW} week-end(s) ajouté(s) — ${wl.join(', ')}`);
     tx.log(`Synchronisation RH : ${nP} personne(s), ${nC} congé(s)`);
-  });
-  el.remove(); toast(`Repris de RH : ${nP} personne(s), ${nC} congé(s)`, 4500); render();
+    op.undo = `Synchronisation RH : ${nP} personne(s), ${nC} congé(s)`;
+  }, op);
+  el.remove(); toast(`Repris de RH : ${nP} personne(s), ${nC} congé(s)` + (nW ? ` — ${nW} week-end(s) ajouté(s) (CDD prolongé : ${wl.join(', ')})` : ''), nW ? 7000 : 4500); render();
 };
 /* Fiche employé : lier / délier manuellement */
 ACT.rhUnlink = () => { empSync(); ST.emp.rhId = null; empRender(); };
