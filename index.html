@@ -1282,7 +1282,7 @@ function render() {
   <aside class="side${V.side ? ' open' : ''}">
     <div class="side-h">
       <div class="row" style="margin-bottom:8px"><div class="grow"><b>Fiches employés</b></div><button class="btn ghost icon" data-a="toggleSide" aria-label="Fermer">✕</button></div>
-      <button class="btn pri" style="width:100%" data-a="newEmp">+ Nouvelle fiche</button>
+      <div class="row" style="gap:8px"><button class="btn pri" style="flex:1" data-a="newEmp">+ Nouvelle fiche</button><button class="btn" style="flex:1" data-a="findRh">Trouver une fiche RH</button></div>
     </div>
     <div class="side-list">${visibleEmps().map(e => {
       const wk = PT.weekHours(S_(), e.id, V.date);
@@ -2121,6 +2121,35 @@ ACT.rhLinkPick = async () => {
   openModal({ title: 'Lier à une personne de RH', body: `<p class="small muted sim-help">Le lien ne modifie rien dans RH. Ensuite, « Synchroniser avec RH » te proposera les infos à reprendre.</p>${list.map(r => `<button class="pick" data-a="rhLinkSet" data-id="${esc(r.id)}"><b>${esc(`${r.nom} ${r.prenom}`)}</b><span class="muted small">${esc(r.contrat || '')} ${rhDates(r)}</span></button>`).join('') || '<div class="muted">Toutes les personnes de RH sont déjà liées.</div>'}` });
 };
 ACT.rhLinkSet = (d, t) => { const r = S_RH.emps.find(x => x.id === d.id); ST.emp.rhId = d.id; if (r && !ST.emp.contrat) ST.emp.contrat = r.contrat || ''; t.closest('.ov').remove(); empRender(); };
+
+/* ── Trouver une fiche dans RH : liste de recherche → nouvelle fiche PT préremplie (lecture seule côté RH) ── */
+function rhFindList(q) {
+  const R = S_RH, S = S_(), byRh = {}; Object.values(S.employees).forEach(e => { if (e.rhId) byRh[e.rhId] = e; });
+  const n = PT.norm(q || '');
+  const rows = R.emps.filter(r => !n || PT.norm(r.nom + ' ' + r.prenom).includes(n))
+    .sort((a, b) => PT.norm(a.nom + a.prenom).localeCompare(PT.norm(b.nom + b.prenom)));
+  if (!rows.length) return '<div class="muted small" style="padding:16px;text-align:center">Aucune personne trouvée dans RH.</div>';
+  return rows.map(r => { const lk = byRh[r.id], gone = r.sortie && r.sortie < PT.today();
+    return `<button class="tpr" data-a="rhFindPick" data-id="${esc(r.id)}"><b>${esc((r.nom || '') + ' ' + (r.prenom || ''))}</b><span class="hrs">${esc([r.contrat, rhSiteList(R, r).join(' · ')].filter(Boolean).join(' · ')) || '—'}<small>${esc(rhDates(r) || '')}${gone ? ' · parti·e' : ''}</small></span>${lk ? '<span class="chip ok">Déjà dans PT</span>' : ''}</button>`; }).join('');
+}
+ACT.findRh = async () => {
+  if (Store.mode !== 'online') return toast('Connecte-toi pour lire la base de RH');
+  const el = openModal({ title: 'Trouver une fiche RH', cls: 'lg', body: '<div class="muted" style="padding:20px;text-align:center">Lecture de RH…</div>' });
+  try { S_RH = rhLoad(await Store.readRH()); } catch (e) { el.remove(); return toast('RH illisible : ' + e.message, 6000); }
+  setModal(el, { title: 'Trouver une fiche RH', body: `<p class="small muted" style="margin-bottom:8px">Touche une personne pour créer sa fiche PT, déjà remplie avec ses infos RH. Rien n'est modifié dans RH.</p>
+    <input id="rf_q" type="search" placeholder="Rechercher un nom…" autocomplete="off" style="width:100%;margin-bottom:10px"><div id="rf_l">${rhFindList('')}</div>` });
+  const q = $('#rf_q', el); q.addEventListener('input', () => { $('#rf_l', el).innerHTML = rhFindList(q.value); }); ST.rfEl = el;
+};
+ACT.rhFindPick = d => {
+  const R = S_RH, r = R.emps.find(x => x.id === d.id); if (!r) return;
+  const S = S_(), ex = Object.values(S.employees).find(e => e.rhId === r.id);
+  if (ST.rfEl) ST.rfEl.remove();
+  if (ex) return ACT.editEmp({ id: ex.id });
+  const f = rhFields(r), used = new Set(Object.values(S.employees).map(e => e.color)), sites = rhSiteList(R, r), pole = rhPoleGuess(r), post = (_arr(r.fonctions)[0] || {}).label || '';
+  openEmp({ id: null, nom: f.nom, prenom: f.prenom, color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: f.contractWeekMins ? f.contractWeekMins / 60 : '',
+    contractFrom: f.contractFrom || '', contractTo: f.contractTo || '', contrat: f.contrat || '', rhId: r.id,
+    memberships: (sites.length ? sites : [V.site || 'BE1']).map(site => ({ site, pole, poste: post })), shifts: [], absences: [] });
+};
 
 /* ═══════════════════════════════════════════════════════════
    7. INTERFACE — récapitulatif des heures, récupérations, simulation, historique, réglages, sauvegarde, PDF
