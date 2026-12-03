@@ -1093,7 +1093,11 @@ const Store = (() => {
   }
   // Lecture seule de la base de Basalte RH (même projet Firebase) — PT n'y écrit jamais
   async function readRH() { if (!db) throw new Error('Non connecté'); return (await db.ref('data').once('value')).val() || {}; }
-  function onAuth(cb) { auth.onAuthStateChanged(cb); }
+  // Session seulement (comme RH) : fermer la fenêtre = reconnexion demandée
+  function onAuth(cb) {
+    const go = () => auth.onAuthStateChanged(cb);
+    try { auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(go, go); } catch (e) { go(); }
+  }
   function signIn(email, pw) { return auth.signInWithEmailAndPassword(email, pw); }
   function signOut() { stopListen(); mode = 'local'; return auth.signOut(); }
   let ref = null;
