@@ -511,6 +511,39 @@ function inContract(S, empId, date) {
   return !(e.contractFrom && date < e.contractFrom) && !(e.contractTo && date > e.contractTo);
 }
 
+/* ── 1.9 Rotation week-end sans fin : les week-ends sont créés au fil du temps ── */
+const WK_HORIZON_DAYS = 182;
+function weekendFill(S, tx, cfg, from, to) {
+  const rot = (cfg.rotation || []).filter(id => S.employees[id]); if (!rot.length || !cfg.startDate) return 0;
+  let sat = cfg.startDate; while (dow(sat) !== 5) sat = addDays(sat, 1);
+  let conflicts = 0;
+  for (let k = 0; sat <= to; k++, sat = addDays(sat, 7)) {
+    if (sat < from && addDays(sat, 1) < from) continue;
+    const dim = addDays(sat, 1);
+    let who = null;
+    for (let o = 0; o < rot.length && !who; o++) { const id = rot[(k + o) % rot.length]; if (S.employees[id].active !== false && (inContract(S, id, sat) || inContract(S, id, dim))) who = id; }
+    if (!who) continue;
+    [['sam', sat, cfg.samStart, cfg.samEnd, 's'], ['dim', dim, cfg.dimStart, cfg.dimEnd, 'd']].forEach(([key, date, a, b, c]) => {
+      if (cfg[key] === false || date < from || !inContract(S, who, date)) return;
+      conflicts += conflictsFor(S, who, date, a, b).length;
+      tx.put('extras', `w_${cfg.site}_${cfg.pole}_${date}_${c}`, { empId: who, site: cfg.site, pole: cfg.pole, date, start: a, end: b, tag: 'weekend' });
+    });
+  }
+  return conflicts;
+}
+function weekendPending(S, today) {
+  const hz = addDays(today, WK_HORIZON_DAYS);
+  return Object.values(S.weekends || {}).filter(c => (c.rotation || []).length && c.startDate && (c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7)) < hz);
+}
+function weekendTopUp(S, tx, today) {
+  const hz = addDays(today, WK_HORIZON_DAYS);
+  weekendPending(S, today).forEach(c => {
+    const from = addDays(c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7), 1);
+    weekendFill(S, tx, c, from, hz);
+    tx.put('weekends', `${c.site}_${c.pole}`, { ...c, generatedUntil: hz });
+  });
+}
+
 /* ── 1.6 Absences ────────────────────────────────────────── */
 function absenceOn(S, empId, date, site, pole) {
   return (idx(S).absByEmp[empId] || []).find(a =>
@@ -895,7 +928,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  weekendFill, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -1794,7 +1827,7 @@ function weekendList() {
 function weekendSync() {
   const el = ST.wkEl, W = ST.wk; if (!$('#wk_sd', el)) return;
   W.sam = $('#wk_sam', el).checked; W.dim = $('#wk_dim', el).checked; W.samStart = $('#wk_ss', el).value; W.samEnd = $('#wk_se', el).value;
-  W.dimStart = $('#wk_ds', el).value; W.dimEnd = $('#wk_de', el).value; W.startDate = $('#wk_sd', el).value; W.weeks = +$('#wk_n', el).value;
+  W.dimStart = $('#wk_ds', el).value; W.dimEnd = $('#wk_de', el).value; W.startDate = $('#wk_sd', el).value;
 }
 function weekendRender() {
   const W = ST.wk, S = S_(), list = weekendList();
@@ -1803,7 +1836,7 @@ function weekendRender() {
     <div class="row wrap"><label class="row"><input type="checkbox" id="wk_sam" ${W.sam ? 'checked' : ''}> Samedi</label><select id="wk_ss" style="width:96px">${timeOpts(W.samStart)}</select>→<select id="wk_se" style="width:96px">${timeOpts(W.samEnd)}</select>
       <label class="row" style="margin-left:12px"><input type="checkbox" id="wk_dim" ${W.dim ? 'checked' : ''}> Dimanche</label><select id="wk_ds" style="width:96px">${timeOpts(W.dimStart)}</select>→<select id="wk_de" style="width:96px">${timeOpts(W.dimEnd)}</select></div>
     <div class="row" style="margin-top:12px"><div class="grow fg"><label class="f">Premier week-end (date)</label><input type="date" id="wk_sd" value="${W.startDate}"></div>
-      <div class="grow fg"><label class="f">Nombre de week-ends</label><select id="wk_n">${[4, 8, 12, 16, 26, 52].map(n => `<option value="${n}"${n === W.weeks ? ' selected' : ''}>${n}</option>`).join('')}</select></div></div>
+      <div class="grow fg"><label class="f">Durée</label><div class="small muted" style="padding:12px 0">Sans fin : les week-ends se créent automatiquement. Un CDD n'est plus placé après la fin de son contrat.</div></div></div>
     <label class="f">Ordre de rotation</label>
     ${W.rotation.map((id, i) => `<div class="pick"><span class="muted tiny" style="width:16px">${i + 1}</span><span class="dot" style="background:${emp(id) ? emp(id).color : '#999'}"></span><span class="grow">${esc(full(emp(id)))}</span>
       <button class="x" data-a="wkMove" data-i="${i}" data-n="-1">↑</button><button class="x" data-a="wkMove" data-i="${i}" data-n="1">↓</button><button class="x" data-a="wkRm" data-i="${i}">✕</button></div>`).join('')}
@@ -1820,18 +1853,15 @@ ACT.wkApply = () => {
   weekendSync(); const W = ST.wk, S = S_(), list = weekendList();
   if (!list.length) return toast('Ajoute au moins une personne');
   if (!W.sam && !W.dim) return toast('Coche samedi et/ou dimanche');
-  let conflicts = 0;
+  let conflicts = 0; const hz = PT.addDays(PT.today(), PT.WK_HORIZON_DAYS);
   Store.run((tx) => {
     Object.values(S.extras).filter(x => x.tag === 'weekend' && x.site === W.site && x.pole === W.pole && x.date >= W.startDate).forEach(x => tx.del('extras', x.id));
-    list.forEach(w => {
-      if (W.sam) { conflicts += PT.conflictsFor(S, w.empId, w.sam, W.samStart, W.samEnd).length; tx.put('extras', PT.uid('t'), { empId: w.empId, site: W.site, pole: W.pole, date: w.sam, start: W.samStart, end: W.samEnd, tag: 'weekend' }); }
-      if (W.dim) { conflicts += PT.conflictsFor(S, w.empId, w.dim, W.dimStart, W.dimEnd).length; tx.put('extras', PT.uid('t'), { empId: w.empId, site: W.site, pole: W.pole, date: w.dim, start: W.dimStart, end: W.dimEnd, tag: 'weekend' }); }
-    });
-    tx.put('weekends', `${W.site}_${W.pole}`, { site: W.site, pole: W.pole, sam: W.sam, dim: W.dim, samStart: W.samStart, samEnd: W.samEnd, dimStart: W.dimStart, dimEnd: W.dimEnd,
-      startDate: W.startDate, weeks: W.weeks, rotation: [...W.rotation] });
-    tx.log(`Rotation week-end appliquée : ${W.site} ${poleLabel(W.pole)}, ${list.length} week-ends à partir du ${W.startDate}`);
+    const cfg = { site: W.site, pole: W.pole, sam: W.sam, dim: W.dim, samStart: W.samStart, samEnd: W.samEnd, dimStart: W.dimStart, dimEnd: W.dimEnd, startDate: W.startDate, weeks: W.weeks || 12, rotation: [...W.rotation], generatedUntil: hz };
+    conflicts = PT.weekendFill(S, tx, cfg, W.startDate, hz);
+    tx.put('weekends', `${W.site}_${W.pole}`, cfg);
+    tx.log(`Rotation week-end appliquée (sans fin) : ${W.site} ${poleLabel(W.pole)}, ${W.rotation.length} personne(s) à partir du ${W.startDate}`);
   });
-  ST.wkEl.remove(); toast(conflicts ? `Rotation appliquée — ⚠ ${conflicts} conflit(s) d'horaire à vérifier` : `Rotation appliquée sur ${list.length} week-ends`, 4500); render();
+  ST.wkEl.remove(); toast(conflicts ? `Rotation appliquée — ⚠ ${conflicts} conflit(s) d'horaire à vérifier` : 'Rotation appliquée, elle continue sans fin', 4500); render();
 };
 
 /* ── Nouveau planning à une date (arrêter / remplacer des shifts en masse) ── */
@@ -1877,6 +1907,9 @@ ACT.chApply = async () => {
   });
   el.remove(); toast(`${m.length} shift${m.length > 1 ? 's' : ''} mis à jour`); render();
 };
+
+/* Prolonge automatiquement les rotations week-end (au démarrage et au retour sur l'app) */
+function weekendAuto() { try { if (PT.weekendPending(S_(), PT.today()).length) Store.run(tx => PT.weekendTopUp(S_(), tx, PT.today())); } catch (e) { /* hors-ligne : sera retenté */ } }
 
 /* ═══════════════════════════════════════════════════════════
    7. INTERFACE — récapitulatif des heures, récupérations, simulation, historique, réglages, sauvegarde, PDF
@@ -2270,17 +2303,18 @@ function migrationPrompt(m) {
   });
 }
 function showLogin(on) { $('#login').classList.toggle('hide', !on); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) weekendAuto(); });
 (function boot() {
   Store.loadLocal();
   Store.sub(() => render());
   const fbOk = Store.hasFirebase() && (() => { try { return Store.initFirebase(); } catch (e) { return false; } })();
-  if (!fbOk) { render(); return; }
+  if (!fbOk) { render(); weekendAuto(); return; }
   const go = $('#lg_go'), err = $('#lg_err');
   Store.onAuth(async u => {
     if (!u) { showLogin(true); render(); return; }
     showLogin(false);
     const pending = await Store.goOnline(u);
-    render();
+    render(); weekendAuto();
     if (pending && (pending.report.employeesNew > 0)) migrationPrompt(pending);
   });
   go.addEventListener('click', async () => {
@@ -2291,7 +2325,7 @@ function showLogin(on) { $('#login').classList.toggle('hide', !on); }
     go.disabled = false; go.textContent = 'Connexion';
   });
   $('#lg_p').addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
-  $('#lg_local').addEventListener('click', () => { Store.setLocalMode(); showLogin(false); render(); });
+  $('#lg_local').addEventListener('click', () => { Store.setLocalMode(); showLogin(false); render(); weekendAuto(); });
   render();
 })();
 </script>
