@@ -400,6 +400,15 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .rh-l{min-width:120px;color:var(--muted);flex:none}.rh-v{flex:1}
 .rh-p .rh-d{padding-left:30px}
 @media (max-width:860px){.rh-d{flex-wrap:wrap}.rh-l{min-width:0;flex:1 0 calc(100% - 30px)}.rh-v{flex:1 0 100%;padding-left:28px}}
+.rh-tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;line-height:1.15}
+.rh-n{font-size:11px;font-weight:600;opacity:.75}
+.rh-bar{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.rh-act{margin-top:12px}
+.tg{display:flex;gap:6px}.tg button{flex:1;padding:10px 8px;border-radius:12px;border:1px solid var(--line,#2a3448);background:var(--bg2,#0b0f18);color:var(--muted);font-weight:700;font-size:13px}
+.tg button.on{background:var(--accent);border-color:var(--accent);color:#06201e}
+.tg button.off{background:rgba(220,38,38,.16);border-color:#dc2626;color:#fca5a5}
+.rh-d input:disabled{opacity:.35}
+.rh-sub{margin-top:8px;padding-left:0}.rh-p .rh-d{padding-left:0}
 </style>
 </head>
 <body>
@@ -2000,28 +2009,54 @@ function rhPlan(R) {
   return { people, conges, byRh };
 }
 const rhDates = r => `${r.entree ? 'Entrée ' + rhD(r.entree) : ''}${r.entree && r.sortie ? ' · ' : ''}${r.sortie ? 'Sortie ' + rhD(r.sortie) : ''}`;
-function rhHtml(plan) {
-  const today = PT.today(), diffRows = diffs => diffs.map(d => `<label class="rh-d"><input type="checkbox" class="rh-f" data-f="${d.k}" checked><span class="rh-l">${RHF_LABEL[d.k]}</span><span class="rh-v"><span class="muted">${rhVal(d.k, d.pt)}</span> → <b>${rhVal(d.k, d.rh)}</b></span></label>`).join('');
-  const poleSel = g => PT.POLES.map(p => `<option value="${p}"${p === g ? ' selected' : ''}>${esc(poleLabel(p))}</option>`).join('');
-  const sect = (t, list) => list.length ? `<h4 class="rh-h">${t} <span class="muted small">(${list.length})</span></h4>${list.join('')}` : '';
-  const pc = p => {
-    const r = p.r, nm = esc(`${r.nom} ${r.prenom}`), chips = `${r.contrat ? `<span class="chip">${esc(r.contrat)}</span>` : ''}<span class="small muted">${rhDates(r)}</span>`;
-    const out = r.sortie && r.sortie < today, base = `class="card rh-p" data-rh="${esc(r.id)}" data-kind="${p.kind}" data-pt="${p.pe ? p.pe.id : ''}"`;
-    if (p.kind === 'new') return `<div ${base}><label class="rh-hd"><input type="checkbox" class="rh-imp"${out ? '' : ' checked'}><b>${nm}</b>${chips}${out ? '<span class="chip warn">Déjà sorti·e</span>' : ''}</label>
-      <div class="row wrap rh-sub"><span class="small muted">Sites : ${esc(rhSiteList(S_RH, r).join(', ') || 'à choisir dans la fiche')}</span><span class="grow"></span><span class="small muted">Pôle</span><select class="rh-pole">${poleSel(rhPoleGuess(r))}</select></div></div>`;
-    if (p.kind === 'match') return `<div ${base}><label class="rh-hd"><input type="checkbox" class="rh-link" checked><b>${nm}</b>${chips}</label><div class="small muted rh-sub">Même nom qu'une fiche PT existante : lier les deux ?</div>${diffRows(p.diffs)}</div>`;
-    return `<div ${base}><div class="rh-hd"><b>${nm}</b><span class="chip ok">Lié</span></div>${diffRows(p.diffs)}</div>`;
-  };
-  const cg = (x, i) => {
-    const lab = x.kind === 'new' ? `Nouveau congé du ${rhD(x.c.start)} au ${rhD(x.c.end)}${x.c.statut ? ` <span class="muted small">(${esc(x.c.statut)})</span>` : ''}`
-      : x.kind === 'changed' ? `Dates modifiées : <span class="muted">${rhD(x.ex.from)} → ${rhD(x.ex.to)}</span> devient <b>${rhD(x.c.start)} → ${rhD(x.c.end)}</b>`
-        : `Supprimé ou refusé dans RH : ${rhD(x.ex.from)} → ${rhD(x.ex.to)}`;
-    return `<label class="rh-d" data-ci="${i}"><input type="checkbox" class="rh-c" checked><span class="rh-l">${esc(x.who)}</span><span class="rh-v">${lab}</span></label>`;
-  };
-  const byK = k => plan.people.filter(p => p.kind === k).map(pc);
-  const body = sect('Nouvelles personnes dans RH', byK('new')) + sect('Rapprochements proposés', byK('match')) + sect('Changements sur les fiches liées', byK('linked'))
-    + sect('Congés → absences à remplacer', plan.conges.map(cg));
-  return body || '<div class="card" style="text-align:center">PT est déjà à jour avec RH ✓</div>';
+const RH_TABS = [['new', 'Nouvelles personnes'], ['match', 'Rapprochements'], ['cg', 'Congés']];
+const rhTabOf = p => p.kind === 'new' ? 'new' : 'match';
+function rhInit(plan) {
+  const today = PT.today(); ST.rhSel = {}; ST.rhF = {}; ST.rhPole = {}; ST.rhTab = ST.rhTab || 'new';
+  plan.people.forEach(p => { ST.rhSel['p' + p.r.id] = p.kind === 'new' ? !(p.r.sortie && p.r.sortie < today) : true; if (p.kind === 'new') ST.rhPole[p.r.id] = rhPoleGuess(p.r); });
+  plan.conges.forEach((x, i) => { ST.rhSel['c' + i] = true; });
+}
+const rhItems = (plan, tab) => tab === 'cg' ? plan.conges.map((x, i) => 'c' + i) : plan.people.filter(p => rhTabOf(p) === tab).map(p => 'p' + p.r.id);
+function rhToggle(key, yes, no) {
+  const on = ST.rhSel[key];
+  return `<div class="tg"><button data-a="rhSet" data-k="${esc(key)}" data-on="1" class="${on ? 'on' : ''}">${yes}</button><button data-a="rhSet" data-k="${esc(key)}" data-on="0" class="${on ? '' : 'off'}">${no}</button></div>`;
+}
+function rhBodyHtml(plan) {
+  const today = PT.today(), tab = ST.rhTab;
+  const diffRows = (id, diffs, off) => diffs.map(d => `<label class="rh-d"><input type="checkbox" data-a="rhFld" data-id="${esc(id)}" data-f="${d.k}"${(ST.rhF[id + '|' + d.k] === false) ? '' : ' checked'}${off ? ' disabled' : ''}><span class="rh-l">${RHF_LABEL[d.k]}</span><span class="rh-v"><span class="muted">${rhVal(d.k, d.pt)}</span> → <b>${rhVal(d.k, d.rh)}</b></span></label>`).join('');
+  const poleSel = (id, g) => `<select data-a="rhPole" data-id="${esc(id)}">${PT.POLES.map(p => `<option value="${p}"${p === g ? ' selected' : ''}>${esc(poleLabel(p))}</option>`).join('')}</select>`;
+  const counts = Object.fromEntries(RH_TABS.map(([t]) => { const k = rhItems(plan, t); return [t, [k.filter(x => ST.rhSel[x]).length, k.length]]; }));
+  const tabs = `<div class="seg2 rh-tabs">${RH_TABS.map(([t, l]) => `<button data-a="rhTab" data-t="${t}" class="${t === tab ? 'on' : ''}">${l}<span class="rh-n">${counts[t][0]}/${counts[t][1]}</span></button>`).join('')}</div>`;
+  const bar = `<div class="rh-bar"><button class="btn sm" data-a="rhAll" data-on="1">Tout sélectionner</button><button class="btn sm" data-a="rhAll" data-on="0">Tout désélectionner</button></div>`;
+  let list = '';
+  if (tab === 'cg') {
+    list = plan.conges.map((x, i) => {
+      const lab = x.kind === 'new' ? `Du ${rhD(x.c.start)} au ${rhD(x.c.end)}${x.c.statut ? ` <span class="muted small">(${esc(x.c.statut)})</span>` : ''}`
+        : x.kind === 'changed' ? `<span class="muted">${rhD(x.ex.from)} → ${rhD(x.ex.to)}</span> devient <b>${rhD(x.c.start)} → ${rhD(x.c.end)}</b>`
+          : `Supprimé ou refusé dans RH : ${rhD(x.ex.from)} → ${rhD(x.ex.to)}`;
+      const tag = x.kind === 'new' ? '<span class="chip">Nouveau</span>' : x.kind === 'changed' ? '<span class="chip warn">Modifié</span>' : '<span class="chip bad">À retirer</span>';
+      return `<div class="card rh-p"><div class="rh-hd"><b>${esc(x.who)}</b>${tag}</div><div class="rh-sub small">${lab}</div><div class="rh-act">${rhToggle('c' + i, x.kind === 'removed' ? 'Retirer' : 'Synchroniser', x.kind === 'removed' ? 'Garder' : 'Ne pas synchroniser')}</div></div>`;
+    }).join('');
+  } else {
+    list = plan.people.filter(p => rhTabOf(p) === tab).map(p => {
+      const r = p.r, nm = esc(`${r.nom} ${r.prenom}`), key = 'p' + r.id, on = ST.rhSel[key], chips = `${r.contrat ? `<span class="chip">${esc(r.contrat)}</span>` : ''}<span class="small muted">${rhDates(r)}</span>`;
+      if (p.kind === 'new') {
+        const out = r.sortie && r.sortie < today;
+        return `<div class="card rh-p"><div class="rh-hd"><b>${nm}</b>${chips}${out ? '<span class="chip warn">Déjà sorti·e</span>' : ''}</div>
+          <div class="row wrap rh-sub"><span class="small muted">Sites : ${esc(rhSiteList(S_RH, r).join(', ') || 'à choisir dans la fiche')}</span><span class="grow"></span><span class="small muted">Pôle</span>${poleSel(r.id, ST.rhPole[r.id])}</div>
+          <div class="rh-act">${rhToggle(key, 'Synchroniser', 'Ne pas synchroniser')}</div></div>`;
+      }
+      if (p.kind === 'match') return `<div class="card rh-p"><div class="rh-hd"><b>${nm}</b>${chips}<span class="chip">Même nom qu'une fiche PT</span></div>
+        ${p.diffs.length ? diffRows(r.id, p.diffs, !on) : '<div class="rh-sub small muted">Aucune différence : les deux fiches sont identiques.</div>'}<div class="rh-act">${rhToggle(key, 'Fusionner', 'Ignorer pour l\'instant')}</div></div>`;
+      return `<div class="card rh-p"><div class="rh-hd"><b>${nm}</b><span class="chip ok">Déjà liée</span></div>${diffRows(r.id, p.diffs, !on)}<div class="rh-act">${rhToggle(key, 'Synchroniser', 'Ne pas synchroniser')}</div></div>`;
+    }).join('');
+  }
+  return `<p class="small muted sim-help">RH n'est jamais modifié. Rien n'est appliqué sans ton accord, et tes fiches manuelles ne bougent pas.</p>${tabs}${list ? bar + list : '<div class="card" style="text-align:center">Rien à synchroniser ici ✓</div>'}`;
+}
+function rhRender() {
+  const el = ST.rhEl, mb = $('.md-b', el), top = mb ? mb.scrollTop : 0, n = Object.values(ST.rhSel).filter(Boolean).length;
+  setModal(el, { body: rhBodyHtml(ST.rhPlan), foot: `<button class="btn" data-a="closeModal">Fermer</button><button class="btn pri" data-a="rhApply">Appliquer (${n})</button>` });
+  const nb = $('.md-b', el); if (nb) nb.scrollTop = top;
 }
 let S_RH = null;
 ACT.openRh = async () => {
@@ -2029,31 +2064,34 @@ ACT.openRh = async () => {
   if (Store.mode !== 'online') return toast('Connecte-toi pour lire la base de RH');
   const el = openModal({ title: 'Synchroniser avec RH', cls: 'lg', body: '<div class="muted" style="padding:20px;text-align:center">Lecture de RH…</div>' });
   try { S_RH = rhLoad(await Store.readRH()); } catch (e) { el.remove(); return toast('RH illisible : ' + e.message, 6000); }
-  const plan = rhPlan(S_RH); ST.rhPlan = plan; ST.rhEl = el;
-  setModal(el, { body: `<p class="small muted sim-help">RH n'est jamais modifié. Coche ce que tu veux reprendre : rien n'est appliqué sans ton accord, et tes fiches manuelles ne bougent pas.</p>${rhHtml(plan)}`,
-    foot: '<button class="btn" data-a="closeModal">Fermer</button><button class="btn pri" data-a="rhApply">Appliquer la sélection</button>' });
+  ST.rhPlan = rhPlan(S_RH); ST.rhEl = el; ST.rhTab = 'new'; rhInit(ST.rhPlan);
+  const first = RH_TABS.find(([t]) => rhItems(ST.rhPlan, t).length); if (first) ST.rhTab = first[0];
+  rhRender();
 };
+ACT.rhTab = d => { ST.rhTab = d.t; rhRender(); };
+ACT.rhSet = d => { ST.rhSel[d.k] = d.on === '1'; rhRender(); };
+ACT.rhAll = d => { rhItems(ST.rhPlan, ST.rhTab).forEach(k => { ST.rhSel[k] = d.on === '1'; }); rhRender(); };
+ACT.rhFld = (d, t) => { ST.rhF[d.id + '|' + d.f] = t.checked; };
+ACT.rhPole = (d, t) => { ST.rhPole[d.id] = t.value; };
 ACT.rhApply = () => {
   const el = ST.rhEl, S = S_(), plan = ST.rhPlan, R = S_RH, map = {}; let nP = 0, nC = 0;
   const used = new Set(Object.values(S.employees).map(e => e.color)), nextColor = () => { const c = PT.PALETTE.find(x => !used.has(x)) || PT.PALETTE[0]; used.add(c); return c; };
   Object.keys(plan.byRh).forEach(k => { map[k] = plan.byRh[k].id; });
   Store.run(tx => {
-    $$('.rh-p', el).forEach(b => {
-      const r = R.emps.find(x => x.id === b.dataset.rh); if (!r) return; const f = rhFields(r), kind = b.dataset.kind;
-      if (kind === 'new') {
-        if (!$('.rh-imp', b).checked) return;
-        const id = PT.uid('p'), pole = $('.rh-pole', b).value, sites = rhSiteList(R, r), post = (_arr(r.fonctions)[0] || {}).label || '';
+    plan.people.forEach(p => {
+      if (!ST.rhSel['p' + p.r.id]) return; const r = p.r, f = rhFields(r);
+      if (p.kind === 'new') {
+        const id = PT.uid('p'), pole = ST.rhPole[r.id], sites = rhSiteList(R, r), post = (_arr(r.fonctions)[0] || {}).label || '';
         tx.put('employees', id, { nom: f.nom, prenom: f.prenom, color: nextColor(), active: true, memberships: (sites.length ? sites : [V.site || 'BE1']).map(site => ({ site, pole, poste: post })),
           contractWeekMins: f.contractWeekMins, contractFrom: f.contractFrom, contractTo: f.contractTo, contrat: f.contrat, rhId: r.id });
         map[r.id] = id; nP++; return;
       }
-      if (kind === 'match' && !$('.rh-link', b).checked) return;
-      const cur = { ...S.employees[b.dataset.pt] }; cur.rhId = r.id;
-      $$('.rh-f', b).forEach(c => { if (c.checked) cur[c.dataset.f] = f[c.dataset.f]; });
-      tx.put('employees', b.dataset.pt, cur); map[r.id] = b.dataset.pt; nP++;
+      const cur = { ...S.employees[p.pe.id] }; cur.rhId = r.id;
+      p.diffs.forEach(d => { if (ST.rhF[r.id + '|' + d.k] !== false) cur[d.k] = f[d.k]; });
+      tx.put('employees', p.pe.id, cur); map[r.id] = p.pe.id; nP++;
     });
-    $$('.rh-d[data-ci]', el).forEach(l => {
-      if (!$('.rh-c', l).checked) return; const x = plan.conges[+l.dataset.ci];
+    plan.conges.forEach((x, i) => {
+      if (!ST.rhSel['c' + i]) return;
       if (x.kind === 'removed') { tx.del('absences', x.ex.id); nC++; return; }
       const pid = map[x.c.empId]; if (!pid) return;
       tx.put('absences', x.kind === 'changed' ? x.ex.id : PT.uid('a'), { empId: pid, from: x.c.start, to: x.c.end, site: null, pole: null, rhId: x.c.id }); nC++;
