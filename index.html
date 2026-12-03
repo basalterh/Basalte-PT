@@ -393,6 +393,13 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .rctip .tp-s{margin:8px 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
 .rctip .tp-f{margin-top:8px;font-size:11px;color:var(--muted)}
 .rctbl td[data-tip]{cursor:help}
+.rh-h{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--accent)}
+.rh-p{padding:12px 14px;margin-bottom:10px}.rh-hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer}.rh-hd input{width:20px;height:20px;accent-color:var(--accent)}
+.rh-sub{margin-top:8px;padding-left:30px}
+.rh-d{display:flex;align-items:flex-start;gap:10px;padding:8px 0 0 0;cursor:pointer;font-size:13px}.rh-d input{width:18px;height:18px;margin-top:1px;flex:none;accent-color:var(--accent)}
+.rh-l{min-width:120px;color:var(--muted);flex:none}.rh-v{flex:1}
+.rh-p .rh-d{padding-left:30px}
+@media (max-width:860px){.rh-d{flex-wrap:wrap}.rh-l{min-width:0;flex:1 0 calc(100% - 30px)}.rh-v{flex:1 0 100%;padding-left:28px}}
 </style>
 </head>
 <body>
@@ -1075,6 +1082,8 @@ const Store = (() => {
     auth = firebase.auth(app); db = firebase.database(app);
     return true;
   }
+  // Lecture seule de la base de Basalte RH (même projet Firebase) — PT n'y écrit jamais
+  async function readRH() { if (!db) throw new Error('Non connecté'); return (await db.ref('data').once('value')).val() || {}; }
   function onAuth(cb) { auth.onAuthStateChanged(cb); }
   function signIn(email, pw) { return auth.signInWithEmailAndPassword(email, pw); }
   function signOut() { stopListen(); mode = 'local'; return auth.signOut(); }
@@ -1119,7 +1128,7 @@ const Store = (() => {
   return {
     get S() { return S; }, get user() { return user; }, get mode() { return mode; }, get last() { return last; },
     sub: f => subs.push(f), onWarn: f => { warnFn = f; },
-    run, setSettings, exportJSON, importJSON, replaceAll, loadLocal, hasFirebase, initFirebase, onAuth, signIn, signOut, goOnline,
+    readRH, run, setSettings, exportJSON, importJSON, replaceAll, loadLocal, hasFirebase, initFirebase, onAuth, signIn, signOut, goOnline,
     commitMigration, history, loadOldRaw, setLocalMode() { mode = 'local'; user = 'local'; }
   };
 })();
@@ -1336,7 +1345,7 @@ ACT.vmPick = d => {
 ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; V.fp = false; render(); };
 function menuHtml() {
   const it = (a, i, l) => `<button data-a="${a}"><span>${i}</span>${l}</button>`;
-  return `<div class="menu">${it('openChange', '📅', 'Nouveau planning à une date')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
+  return `<div class="menu">${it('openRh', '🔗', 'Synchroniser avec RH')}${it('openChange', '📅', 'Nouveau planning à une date')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
     ${it('openHistory', '🕘', 'Historique des modifications')}${it('openBackup', '💾', 'Sauvegarder / restaurer')}${it('openSettings', '⚙', 'Réglages')}
     ${Store.mode === 'online' ? '<hr>' + it('logout', '⏏', 'Déconnexion') : ''}</div>`;
 }
@@ -1707,12 +1716,12 @@ ACT.addSlotSave = async () => {
 /* ── Fiche employé ── */
 ACT.newEmp = () => {
   const used = new Set(Object.values(S_().employees).map(e => e.color));
-  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractFrom: '', contractTo: '', memberships: [{ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
+  openEmp({ id: null, nom: '', prenom: '', color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: '', contractFrom: '', contractTo: '', contrat: '', rhId: null, memberships: [{ site: V.site || 'BE1', pole: V.pole || 'ACCUEIL', poste: '' }], shifts: [], absences: [] });
 };
 ACT.editEmp = (d, t, ev) => {
   ev && ev.stopPropagation();
   const S = S_(), e = S.employees[d.id]; if (!e) return;
-  openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '', contractFrom: e.contractFrom || '', contractTo: e.contractTo || '',
+  openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '', contractFrom: e.contractFrom || '', contractTo: e.contractTo || '', contrat: e.contrat || '', rhId: e.rhId || null,
     memberships: (e.memberships || []).map(m => ({ ...m })),
     shifts: Object.values(S.shifts).filter(s => s.empId === e.id).sort((a, b) => a.day - b.day || PT.t2m(a.start) - PT.t2m(b.start)).map(s => ({ ...s, cycle: PT.cycleToValue(s.cycle) })),
     absences: Object.values(S.absences).filter(a => a.empId === e.id).map(a => ({ ...a })) });
@@ -1721,7 +1730,7 @@ function openEmp(draft) { ST.emp = draft; ST.empEl = openModal({ title: '', body
 function empSync() {
   const el = ST.empEl, D = ST.emp; if (!el) return;
   if ($('#ef_nom', el)) {   // onglet Identité affiché
-    D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.contractFrom = $('#ef_cf', el).value; D.contractTo = $('#ef_ct', el).value; D.active = $('#ef_act', el).checked;
+    D.nom = $('#ef_nom', el).value; D.prenom = $('#ef_prenom', el).value; D.contractH = $('#ef_h', el).value; D.contractFrom = $('#ef_cf', el).value; D.contractTo = $('#ef_ct', el).value; D.contrat = $('#ef_ctr', el).value; D.active = $('#ef_act', el).checked;
     $$('[data-ms]', el).forEach(r => { const i = +r.dataset.ms; D.memberships[i] = { site: $('.ms-s', r).value, pole: $('.ms-p', r).value, poste: $('.ms-t', r).value }; });
   }
   $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.day = +$('.sh-d', r).value;
@@ -1741,6 +1750,8 @@ function empRender() {
       <label class="row" style="margin-top:8px"><input type="checkbox" id="ef_act" ${D.active ? 'checked' : ''}> Actif·ve</label></div>
     <div class="fg"><label class="f">Contrat (CDD) — facultatif</label><div class="row"><div class="grow"><input type="date" id="ef_cf" value="${esc(D.contractFrom)}" aria-label="Début de contrat"></div><span class="muted">→</span><div class="grow"><input type="date" id="ef_ct" value="${esc(D.contractTo)}" aria-label="Fin de contrat"></div></div>
       <div class="small muted" style="margin-top:4px">En dehors de ces dates, la personne apparaît grisée dans le planning et ne compte aucune heure. Laisse vide pour un CDI.</div></div>
+    <div class="fg"><label class="f">Type de contrat</label><input id="ef_ctr" list="ctr_l" placeholder="CDI, CDD, alternance…" value="${esc(D.contrat)}"><datalist id="ctr_l"><option>CDI</option><option>CDD</option><option>Alternance</option><option>Extra</option><option>Stage</option></datalist></div>
+    <div class="fg"><label class="f">Lien avec RH</label><div class="card" style="padding:10px 12px">${D.rhId ? `<div class="row"><span class="chip ok">Lié à RH</span><span class="small muted grow">Les infos de RH peuvent être reprises via « Synchroniser avec RH ».</span><button class="btn sm" data-a="rhUnlink">Délier</button></div>` : `<div class="row"><span class="chip">Fiche manuelle</span><span class="small muted grow">Non liée à RH : RH ne la modifie jamais.</span><button class="btn sm" data-a="rhLinkPick">Lier à RH…</button></div>`}</div></div>
     <div class="fg"><label class="f">Postes (site · pôle)</label>${D.memberships.map((m, i) => `<div class="gr" data-ms="${i}" style="--cols:1.3fr 1.3fr 1.2fr 28px">
       <select class="ms-s">${siteOpts(m.site)}</select><select class="ms-p">${poleOpts(m.pole)}</select><input class="ms-t" placeholder="Poste (ex. Serveur)" value="${esc(m.poste)}"><button class="x" data-a="empRmMs" data-i="${i}">✕</button></div>`).join('')}
       <button class="btn sm" data-a="empAddMs">+ Ajouter un poste</button></div>`;
@@ -1806,7 +1817,7 @@ ACT.empSave = () => {
   const id = D.id || PT.uid('p');
   Store.run((tx) => {
     tx.put('employees', id, { nom: D.nom.trim(), prenom: D.prenom.trim(), color: D.color, active: D.active, memberships: D.memberships.map(m => ({ ...m })),
-      contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null, contractFrom: D.contractFrom || null, contractTo: D.contractTo || null });
+      contractWeekMins: D.contractH !== '' && +D.contractH > 0 ? Math.round(+D.contractH * 60) : null, contractFrom: D.contractFrom || null, contractTo: D.contractTo || null, contrat: D.contrat.trim() || null, rhId: D.rhId || null });
     const keepS = new Set(D.shifts.filter(s => s.id).map(s => s.id));
     Object.values(S.shifts).filter(s => s.empId === id && !keepS.has(s.id)).forEach(s => removeShift(tx, S, s));
     D.shifts.forEach(s => {
@@ -1816,7 +1827,7 @@ ACT.empSave = () => {
     });
     const keepA = new Set(D.absences.filter(a => a.id).map(a => a.id));
     Object.values(S.absences).filter(a => a.empId === id && !keepA.has(a.id)).forEach(a => tx.del('absences', a.id));
-    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null }));
+    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null }));
     tx.log(`${D.id ? 'Fiche modifiée' : 'Fiche créée'} : ${D.nom} ${D.prenom}`);
   });
   ST.empEl.remove(); ST.empTab = 'id'; toast('Fiche enregistrée'); render();
@@ -1941,6 +1952,126 @@ ACT.chApply = async () => {
 
 /* Prolonge automatiquement les rotations week-end (au démarrage et au retour sur l'app) */
 function weekendAuto() { try { if (PT.weekendPending(S_(), PT.today()).length) Store.run(tx => PT.weekendTopUp(S_(), tx, PT.today())); } catch (e) { /* hors-ligne : sera retenté */ } }
+
+/* ═══════════════════════════════════════════════════════════
+   6b. LIAISON RH → PT — PT lit la base de Basalte RH (jamais l'inverse) ; tout passe par un aperçu à valider
+═══════════════════════════════════════════════════════════ */
+const _arr = x => !x ? [] : Array.isArray(x) ? x.filter(Boolean) : Object.values(x).filter(Boolean);
+const rhLoad = rh => ({ sites: rh.sites || {}, emps: _arr(rh.employes), conges: _arr(rh.conges) });
+const rhSiteList = (R, e) => { const ks = _arr(e.sites).length ? _arr(e.sites) : [e.site]; return [...new Set(ks.map(k => String((R.sites[k] || {}).name || '').replace(/\s/g, '').toUpperCase()).filter(x => PT.SITES.includes(x)))]; };
+function rhPoleGuess(e) {
+  const t = PT.norm(_arr(e.fonctions).map(f => f.label).join(' ') + ' ' + (e.poste || ''));
+  if (/event|evenement|animat|concert/.test(t)) return 'EVENEMENT';
+  if (/cuisin|restau|serv|plonge|chef|commis|\bbar\b/.test(t)) return 'RESTAURATION';
+  return 'ACCUEIL';
+}
+const rhFields = r => ({ nom: String(r.nom || '').trim(), prenom: String(r.prenom || '').trim(), contractFrom: r.entree || null, contractTo: r.sortie || null,
+  contractWeekMins: +r.heuresSem > 0 ? Math.round(+r.heuresSem * 60) : null, contrat: r.contrat || null });
+const RHF = ['nom', 'prenom', 'contractFrom', 'contractTo', 'contractWeekMins', 'contrat'];
+const RHF_LABEL = { nom: 'Nom', prenom: 'Prénom', contractFrom: "Date d'entrée", contractTo: 'Date de sortie', contractWeekMins: 'Heures / semaine', contrat: 'Type de contrat' };
+const rhD = d => { const x = PT.pdate(d); return `${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 4).toLowerCase()} ${x.getFullYear()}`; };
+const rhVal = (k, v) => v == null || v === '' ? '—' : k === 'contractWeekMins' ? PT.fmtH(v) : (k === 'contractFrom' || k === 'contractTo') ? rhD(v) : esc(v);
+function rhDiffs(r, pe) {
+  const f = rhFields(r);
+  return RHF.filter(k => (k === 'nom' || k === 'prenom') ? PT.norm(f[k]) !== PT.norm(pe[k]) : (f[k] || null) !== (pe[k] || null)).map(k => ({ k, rh: f[k], pt: pe[k] == null ? null : pe[k] }));
+}
+function rhPlan(R) {
+  const S = S_(), today = PT.today(), cutoff = PT.addDays(today, -62), pts = Object.values(S.employees), byRh = {};
+  pts.forEach(e => { if (e.rhId) byRh[e.rhId] = e; });
+  const people = [];
+  R.emps.forEach(r => {
+    const lk = byRh[r.id];
+    if (lk) { const d = rhDiffs(r, lk); if (d.length) people.push({ kind: 'linked', r, pe: lk, diffs: d }); return; }
+    const m = pts.find(e => !e.rhId && PT.norm(e.nom) === PT.norm(r.nom) && PT.norm(e.prenom) === PT.norm(r.prenom));
+    people.push(m ? { kind: 'match', r, pe: m, diffs: rhDiffs(r, m) } : { kind: 'new', r, diffs: [] });
+  });
+  const known = new Set(people.map(p => p.r.id)); R.emps.forEach(r => { if (byRh[r.id]) known.add(r.id); });
+  const nameOf = id => { const r = R.emps.find(x => x.id === id); return r ? `${r.nom} ${r.prenom}` : '?'; };
+  const absByRh = {}; Object.values(S.absences).forEach(a => { if (a.rhId) absByRh[a.rhId] = a; });
+  const valid = c => c.statut !== 'Refusé' && c.start && c.end && c.end >= cutoff;
+  const conges = [], rhIds = new Set(R.conges.filter(c => c.statut !== 'Refusé').map(c => c.id));
+  R.conges.filter(valid).forEach(c => {
+    if (!known.has(c.empId)) return;
+    const ex = absByRh[c.id];
+    if (!ex) conges.push({ kind: 'new', c, who: nameOf(c.empId) });
+    else if (ex.from !== c.start || ex.to !== c.end) conges.push({ kind: 'changed', c, ex, who: nameOf(c.empId) });
+  });
+  Object.values(absByRh).forEach(a => { if (!rhIds.has(a.rhId) && a.to >= cutoff) conges.push({ kind: 'removed', ex: a, who: PT.nameOf(S, a.empId) }); });
+  return { people, conges, byRh };
+}
+const rhDates = r => `${r.entree ? 'Entrée ' + rhD(r.entree) : ''}${r.entree && r.sortie ? ' · ' : ''}${r.sortie ? 'Sortie ' + rhD(r.sortie) : ''}`;
+function rhHtml(plan) {
+  const today = PT.today(), diffRows = diffs => diffs.map(d => `<label class="rh-d"><input type="checkbox" class="rh-f" data-f="${d.k}" checked><span class="rh-l">${RHF_LABEL[d.k]}</span><span class="rh-v"><span class="muted">${rhVal(d.k, d.pt)}</span> → <b>${rhVal(d.k, d.rh)}</b></span></label>`).join('');
+  const poleSel = g => PT.POLES.map(p => `<option value="${p}"${p === g ? ' selected' : ''}>${esc(poleLabel(p))}</option>`).join('');
+  const sect = (t, list) => list.length ? `<h4 class="rh-h">${t} <span class="muted small">(${list.length})</span></h4>${list.join('')}` : '';
+  const pc = p => {
+    const r = p.r, nm = esc(`${r.nom} ${r.prenom}`), chips = `${r.contrat ? `<span class="chip">${esc(r.contrat)}</span>` : ''}<span class="small muted">${rhDates(r)}</span>`;
+    const out = r.sortie && r.sortie < today, base = `class="card rh-p" data-rh="${esc(r.id)}" data-kind="${p.kind}" data-pt="${p.pe ? p.pe.id : ''}"`;
+    if (p.kind === 'new') return `<div ${base}><label class="rh-hd"><input type="checkbox" class="rh-imp"${out ? '' : ' checked'}><b>${nm}</b>${chips}${out ? '<span class="chip warn">Déjà sorti·e</span>' : ''}</label>
+      <div class="row wrap rh-sub"><span class="small muted">Sites : ${esc(rhSiteList(S_RH, r).join(', ') || 'à choisir dans la fiche')}</span><span class="grow"></span><span class="small muted">Pôle</span><select class="rh-pole">${poleSel(rhPoleGuess(r))}</select></div></div>`;
+    if (p.kind === 'match') return `<div ${base}><label class="rh-hd"><input type="checkbox" class="rh-link" checked><b>${nm}</b>${chips}</label><div class="small muted rh-sub">Même nom qu'une fiche PT existante : lier les deux ?</div>${diffRows(p.diffs)}</div>`;
+    return `<div ${base}><div class="rh-hd"><b>${nm}</b><span class="chip ok">Lié</span></div>${diffRows(p.diffs)}</div>`;
+  };
+  const cg = (x, i) => {
+    const lab = x.kind === 'new' ? `Nouveau congé du ${rhD(x.c.start)} au ${rhD(x.c.end)}${x.c.statut ? ` <span class="muted small">(${esc(x.c.statut)})</span>` : ''}`
+      : x.kind === 'changed' ? `Dates modifiées : <span class="muted">${rhD(x.ex.from)} → ${rhD(x.ex.to)}</span> devient <b>${rhD(x.c.start)} → ${rhD(x.c.end)}</b>`
+        : `Supprimé ou refusé dans RH : ${rhD(x.ex.from)} → ${rhD(x.ex.to)}`;
+    return `<label class="rh-d" data-ci="${i}"><input type="checkbox" class="rh-c" checked><span class="rh-l">${esc(x.who)}</span><span class="rh-v">${lab}</span></label>`;
+  };
+  const byK = k => plan.people.filter(p => p.kind === k).map(pc);
+  const body = sect('Nouvelles personnes dans RH', byK('new')) + sect('Rapprochements proposés', byK('match')) + sect('Changements sur les fiches liées', byK('linked'))
+    + sect('Congés → absences à remplacer', plan.conges.map(cg));
+  return body || '<div class="card" style="text-align:center">PT est déjà à jour avec RH ✓</div>';
+}
+let S_RH = null;
+ACT.openRh = async () => {
+  V.menu = false; render();
+  if (Store.mode !== 'online') return toast('Connecte-toi pour lire la base de RH');
+  const el = openModal({ title: 'Synchroniser avec RH', cls: 'lg', body: '<div class="muted" style="padding:20px;text-align:center">Lecture de RH…</div>' });
+  try { S_RH = rhLoad(await Store.readRH()); } catch (e) { el.remove(); return toast('RH illisible : ' + e.message, 6000); }
+  const plan = rhPlan(S_RH); ST.rhPlan = plan; ST.rhEl = el;
+  setModal(el, { body: `<p class="small muted sim-help">RH n'est jamais modifié. Coche ce que tu veux reprendre : rien n'est appliqué sans ton accord, et tes fiches manuelles ne bougent pas.</p>${rhHtml(plan)}`,
+    foot: '<button class="btn" data-a="closeModal">Fermer</button><button class="btn pri" data-a="rhApply">Appliquer la sélection</button>' });
+};
+ACT.rhApply = () => {
+  const el = ST.rhEl, S = S_(), plan = ST.rhPlan, R = S_RH, map = {}; let nP = 0, nC = 0;
+  const used = new Set(Object.values(S.employees).map(e => e.color)), nextColor = () => { const c = PT.PALETTE.find(x => !used.has(x)) || PT.PALETTE[0]; used.add(c); return c; };
+  Object.keys(plan.byRh).forEach(k => { map[k] = plan.byRh[k].id; });
+  Store.run(tx => {
+    $$('.rh-p', el).forEach(b => {
+      const r = R.emps.find(x => x.id === b.dataset.rh); if (!r) return; const f = rhFields(r), kind = b.dataset.kind;
+      if (kind === 'new') {
+        if (!$('.rh-imp', b).checked) return;
+        const id = PT.uid('p'), pole = $('.rh-pole', b).value, sites = rhSiteList(R, r), post = (_arr(r.fonctions)[0] || {}).label || '';
+        tx.put('employees', id, { nom: f.nom, prenom: f.prenom, color: nextColor(), active: true, memberships: (sites.length ? sites : [V.site || 'BE1']).map(site => ({ site, pole, poste: post })),
+          contractWeekMins: f.contractWeekMins, contractFrom: f.contractFrom, contractTo: f.contractTo, contrat: f.contrat, rhId: r.id });
+        map[r.id] = id; nP++; return;
+      }
+      if (kind === 'match' && !$('.rh-link', b).checked) return;
+      const cur = { ...S.employees[b.dataset.pt] }; cur.rhId = r.id;
+      $$('.rh-f', b).forEach(c => { if (c.checked) cur[c.dataset.f] = f[c.dataset.f]; });
+      tx.put('employees', b.dataset.pt, cur); map[r.id] = b.dataset.pt; nP++;
+    });
+    $$('.rh-d[data-ci]', el).forEach(l => {
+      if (!$('.rh-c', l).checked) return; const x = plan.conges[+l.dataset.ci];
+      if (x.kind === 'removed') { tx.del('absences', x.ex.id); nC++; return; }
+      const pid = map[x.c.empId]; if (!pid) return;
+      tx.put('absences', x.kind === 'changed' ? x.ex.id : PT.uid('a'), { empId: pid, from: x.c.start, to: x.c.end, site: null, pole: null, rhId: x.c.id }); nC++;
+    });
+    tx.log(`Synchronisation RH : ${nP} personne(s), ${nC} congé(s)`);
+  });
+  el.remove(); toast(`Repris de RH : ${nP} personne(s), ${nC} congé(s)`, 4500); render();
+};
+/* Fiche employé : lier / délier manuellement */
+ACT.rhUnlink = () => { empSync(); ST.emp.rhId = null; empRender(); };
+ACT.rhLinkPick = async () => {
+  if (Store.mode !== 'online') return toast('Connecte-toi pour lire la base de RH');
+  empSync(); let R; try { R = rhLoad(await Store.readRH()); } catch (e) { return toast('RH illisible : ' + e.message, 6000); }
+  S_RH = R; const linked = new Set(Object.values(S_().employees).filter(e => e.rhId && e.id !== ST.emp.id).map(e => e.rhId));
+  const list = R.emps.filter(r => !linked.has(r.id)).sort((a, b) => PT.norm(a.nom + a.prenom).localeCompare(PT.norm(b.nom + b.prenom)));
+  openModal({ title: 'Lier à une personne de RH', body: `<p class="small muted sim-help">Le lien ne modifie rien dans RH. Ensuite, « Synchroniser avec RH » te proposera les infos à reprendre.</p>${list.map(r => `<button class="pick" data-a="rhLinkSet" data-id="${esc(r.id)}"><b>${esc(`${r.nom} ${r.prenom}`)}</b><span class="muted small">${esc(r.contrat || '')} ${rhDates(r)}</span></button>`).join('') || '<div class="muted">Toutes les personnes de RH sont déjà liées.</div>'}` });
+};
+ACT.rhLinkSet = (d, t) => { const r = S_RH.emps.find(x => x.id === d.id); ST.emp.rhId = d.id; if (r && !ST.emp.contrat) ST.emp.contrat = r.contrat || ''; t.closest('.ov').remove(); empRender(); };
 
 /* ═══════════════════════════════════════════════════════════
    7. INTERFACE — récapitulatif des heures, récupérations, simulation, historique, réglages, sauvegarde, PDF
