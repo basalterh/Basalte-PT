@@ -1110,13 +1110,11 @@ function periodConflicts(from, to) {
 function viewRange() {
   const d = V.date;
   if (V.view === 'month') { const x = PT.pdate(d); return [PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0))]; }
-  if (V.view === 'year') { const y = PT.pdate(d).getFullYear(); return [`${y}-01-01`, `${y}-12-31`]; }
   const m = PT.mondayOf(d); return [m, PT.addDays(m, 6)];
 }
 function viewLabel() {
   const x = PT.pdate(V.date);
   if (V.view === 'month') return `${PT.MONTHS[x.getMonth()]} ${x.getFullYear()}`;
-  if (V.view === 'year') return String(x.getFullYear());
   if (V.view === 'recap') return 'Récapitulatif';
   const [a, b] = viewRange(), pa = PT.pdate(a), pb = PT.pdate(b);
   const m3 = d => PT.MONTHS[d.getMonth()].slice(0, 3).toLowerCase();
@@ -1131,7 +1129,6 @@ function render() {
   const [from, to] = viewRange();
   const conf = V.view === 'recap' ? [] : periodConflicts(from, to);
   const mob = isMobile();
-  const views = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['recap', 'Récap']];
   const last = Store.last;
   root.innerHTML = `
   <header class="top">
@@ -1162,7 +1159,7 @@ function render() {
   </aside>
   <main class="main" id="main">${mainHtml()}</main>
   <nav class="bottom">
-    <button data-a="toggleVm" aria-label="Planning" title="Planning : choisir l'affichage" class="${['week', 'month', 'year'].includes(V.view) ? 'on' : ''}">${NAVI.week}</button>
+    <button data-a="toggleVm" aria-label="Planning" title="Planning : choisir l'affichage" class="${['week', 'month'].includes(V.view) ? 'on' : ''}">${NAVI.week}</button>
     <button data-a="view" data-v="recap" aria-label="Récap" title="Récap des heures" class="${V.view === 'recap' ? 'on' : ''}">${NAVI.recap}</button>
     <button data-a="openSim" aria-label="Simulation" title="Simulation d'absence">${NAVI.sim}</button>
     <button data-a="toggleSide" aria-label="Fiches employés" title="Fiches employés" class="${V.side ? 'on' : ''}">${ICON_USER}</button>
@@ -1194,7 +1191,7 @@ const wkc = () => V.wkc || (isMobile() ? 'day' : 'grid');
 function vmHtml() {
   const cur = V.view === 'week' ? wkc() : V.view, wide = !isMobile();
   const items = [['day', 'Jour', 'Liste des créneaux d\'une journée'], ['line', 'Horizontal', 'Frise des heures, une ligne par personne']].concat(wide ? [['grid', 'Heures (grille)', 'Jours en colonnes, heures en lignes']] : [])
-    .concat([['team', 'Par personne', 'Tableau personne × jour'], ['month', 'Mois', 'Vue du mois'], ['year', 'Année', 'Vue de l\'année']]);
+    .concat([['team', 'Par personne', 'Tableau personne × jour'], ['month', 'Mois', 'Vue du mois']]);
   return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}<hr><button data-a="nav" data-n="0"><span></span>Aujourd'hui</button></div>`;
 }
 function fpHtml() {
@@ -1207,7 +1204,7 @@ ACT.toggleFp = () => { V.fp = !V.fp; V.menu = false; V.vm = false; render(); };
 ACT.clearFilters = () => { V.site = ''; V.pole = ''; render(); };
 ACT.vmPick = d => {
   V.vm = false;
-  if (d.k === 'month' || d.k === 'year') V.view = d.k;
+  if (d.k === 'month') V.view = d.k;
   else { V.view = 'week'; V.wkc = d.k; }
   render();
 };
@@ -1227,7 +1224,6 @@ function mainHtml() {
     V.wkMode = c; return weekHtml();
   }
   if (V.view === 'month') return monthHtml();
-  if (V.view === 'year') return yearHtml();
   return recapHtml();
 }
 
@@ -1257,7 +1253,6 @@ ACT.nav = d => {
   const n = +d.n;
   if (n === 0) V.date = PT.today();
   else if (V.view === 'month') { const x = PT.pdate(V.date); V.date = PT.dstr(new Date(x.getFullYear(), x.getMonth() + n, 1)); }
-  else if (V.view === 'year') { const x = PT.pdate(V.date); V.date = PT.dstr(new Date(x.getFullYear() + n, x.getMonth(), 1)); }
   else V.date = PT.addDays(V.date, 7 * n);
   render();
 };
@@ -1445,18 +1440,6 @@ ACT.monthPick = d => { V.mDay = V.mDay === d.d ? '' : d.d; render(); };
 ACT.gotoDay = d => { V.date = d.d; V.view = 'week'; render(); };
 
 /* ── Année ── */
-function yearHtml() {
-  const y = PT.pdate(V.date).getFullYear(), tod = PT.today();
-  const count = {};
-  PT.rangeDays(`${y}-01-01`, `${y}-12-31`).forEach(d => { const n = PT.dayBlocks(S_(), d, { site: V.site, pole: V.pole }).filter(o => !V.empId || o.empId === V.empId || (o.cover && o.cover.coverId === V.empId)).length; if (n) count[d] = n; });
-  return `<div class="yr">${PT.MONTHS.map((M, mi) => {
-    const f = new Date(y, mi, 1), dim = new Date(y, mi + 1, 0).getDate(), off = (f.getDay() + 6) % 7;
-    let g = PT.DAYS3.map(d => `<i class="h">${d[0]}</i>`).join('') + '<i></i>'.repeat(off);
-    for (let d = 1; d <= dim; d++) { const ds = `${y}-${PT.pad(mi + 1)}-${PT.pad(d)}`, n = count[ds] || 0;
-      g += `<i class="${n ? 'a' + Math.min(3, Math.ceil(n / 3)) : ''}${ds === tod ? ' tdy' : ''}">${d}</i>`; }
-    return `<div class="ym" data-a="gotoMonth" data-d="${y}-${PT.pad(mi + 1)}-01"><h4>${M}</h4><div class="yg">${g}</div></div>`;
-  }).join('')}</div>`;
-}
 ACT.gotoMonth = d => { V.date = d.d; V.view = 'month'; render(); };
 
 /* ═══════════════════════════════════════════════════════════
