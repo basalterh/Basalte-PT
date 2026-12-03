@@ -2153,8 +2153,7 @@ ACT.openBackup = () => {
   V.menu = false; render();
   ST.bkEl = openModal({ title: 'Sauvegarder / restaurer', body: `
     <div class="card" style="margin-bottom:12px"><b>Sauvegarder</b><p class="small muted" style="margin:6px 0 10px">Télécharge toutes les données dans un fichier JSON. À faire avant les gros changements.</p><button class="btn pri" data-a="bkExport">Télécharger la sauvegarde</button></div>
-    <div class="card" style="margin-bottom:12px"><b>Restaurer depuis un fichier</b><p class="small muted" style="margin:6px 0 10px">Accepte une sauvegarde de cette version <u>ou</u> de l'ancienne version de Basalte PT. <b>Remplace toutes les données actuelles.</b></p><input type="file" id="bk_f" accept=".json,application/json" style="height:auto;padding:8px"></div>
-    ${Store.mode === 'online' ? '<div class="card"><b>Reprendre l\'ancienne base</b><p class="small muted" style="margin:6px 0 10px">Relit les données de l\'ancienne version en ligne (elles ne sont jamais modifiées) et <b>remplace</b> tout ce qui est ici.</p><button class="btn" data-a="bkReimport">Reprendre depuis l\'ancienne version</button></div>' : ''}`});
+    <div class="card" style="margin-bottom:12px"><b>Restaurer depuis un fichier</b><p class="small muted" style="margin:6px 0 10px">Accepte une sauvegarde de cette version <u>ou</u> de l'ancienne version de Basalte PT. <b>Remplace toutes les données actuelles.</b></p><input type="file" id="bk_f" accept=".json,application/json" style="height:auto;padding:8px"></div>`});
   $('#bk_f', ST.bkEl).addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
@@ -2165,12 +2164,6 @@ ACT.openBackup = () => {
   });
 };
 ACT.bkExport = () => { fileDownload(`basalte-pt_${PT.today()}.json`, Store.exportJSON()); toast('Sauvegarde téléchargée'); };
-ACT.bkReimport = async () => {
-  const old = await Store.loadOldRaw(); if (!old) return toast('Aucune ancienne donnée trouvée');
-  const m = PT.migrateFromV1(old);
-  if (await confirmBox(`Reprendre <b>${m.report.employeesNew} personne(s)</b> (${m.report.shifts} créneaux) depuis l'ancienne version ? Les données actuelles seront remplacées.`, 'Reprendre')) { Store.replaceAll(m.state, 'Reprise de l\'ancienne version'); ST.bkEl.remove(); render(); }
-};
-
 /* ── PDF ── */
 ACT.openPrint = d => {
   V.menu = false; render();
