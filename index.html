@@ -1192,6 +1192,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const S_ = () => Store.S;
 const isMobile = () => window.matchMedia('(max-width:860px)').matches;
 const V = { wkMode: 'auto', wkDay: 'all', view: 'week', date: PT.today(), site: [], pole: [], empId: '', menu: false, side: false };
+// Les filtres (salle, pôle, vue) sont mémorisés : ils survivent à un rechargement de la page
+const VKEEP = ['site', 'pole', 'view', 'wkMode'];
+try { const sv = JSON.parse(localStorage.getItem('pt2_view') || '{}'); VKEEP.forEach(k => { if (typeof sv[k] === 'string' || Array.isArray(sv[k])) V[k] = (k === 'site' || k === 'pole') ? [].concat(sv[k] || []).filter(Boolean) : sv[k]; }); } catch (e) { }
 const ACT = {};          // actions déclenchées par data-a="nom"
 const ST = {};           // états temporaires des fenêtres
 
@@ -1297,9 +1300,6 @@ function viewLabel() {
 }
 
 /* ── Structure générale ── */
-// Les filtres (salle, pôle, vue) sont mémorisés : ils survivent à un rechargement de la page
-const VKEEP = ['site', 'pole', 'view', 'wkMode'];
-try { const sv = JSON.parse(localStorage.getItem('pt2_view') || '{}'); VKEEP.forEach(k => { if (typeof sv[k] === 'string' || Array.isArray(sv[k])) V[k] = (k === 'site' || k === 'pole') ? [].concat(sv[k] || []).filter(Boolean) : sv[k]; }); } catch (e) { }
 function render() {
   const root = $('#app'); if (!root) return;
   try { localStorage.setItem('pt2_view', JSON.stringify(Object.fromEntries(VKEEP.map(k => [k, V[k]])))); } catch (e) { }
