@@ -1524,14 +1524,15 @@ function weekGridHtml(days, per) {
   const H = hi - lo, HP = 46, showPlace = !V.site || !V.pole;
   const axis = Array.from({ length: H + 1 }, (_, i) => `<span style="top:${i * HP}px">${PT.pad(lo + i)}:00</span>`).join('');
   const cols = days.map((d, i) => {
-    const bl = per[i], lanes = [];
-    bl.forEach(b => {      // répartition en colonnes pour les créneaux qui se chevauchent
-      const s = PT.t2m(b.start), e = PT.t2m(b.end, true);
-      let l = lanes.findIndex(end => end <= s); if (l < 0) { l = lanes.length; lanes.push(0); }
-      lanes[l] = e; b.lane = l;
-    });
-    // nombre de colonnes par groupe de chevauchement
-    bl.forEach(b => { b.cols = Math.max(...bl.filter(x => PT.overlap(x.start, x.end, b.start, b.end)).map(x => x.lane)) + 1; });
+    const bl = per[i];
+    // Une personne = une colonne fixe pour toute la journée (ses shifts s'alignent l'un sous l'autre).
+    // Ordre : cuisiniers à gauche, puis serveurs, puis le reste ; ensuite par nom.
+    const rank = b => { const t = PT.norm(blockPoste(b)); return /cuisin|chef|commis|plonge/.test(t) ? 0 : /serv|salle|bar/.test(t) ? 1 : 2; };
+    const who = {};
+    bl.forEach(b => { const w = (who[b.workerId] ||= { id: b.workerId, r: 9, n: PT.norm(b.label), bl: [] }); w.r = Math.min(w.r, rank(b)); w.bl.push(b); });
+    const ppl = Object.values(who).sort((x, y) => x.r - y.r || x.n.localeCompare(y.n)), laneOf = [];   // laneOf[l] = shifts déjà posés dans la colonne l
+    ppl.forEach(w => { let l = laneOf.findIndex(list => !list.some(o => w.bl.some(b => PT.overlap(b.start, b.end, o.start, o.end)))); if (l < 0) { l = laneOf.length; laneOf.push([]); } laneOf[l].push(...w.bl); w.bl.forEach(b => { b.lane = l; }); });
+    bl.forEach(b => { b.cols = Math.max(1, laneOf.length); });
     const hl = Array.from({ length: H }, (_, k) => `<div class="hl" style="top:${k * HP}px"></div>`).join('');
     ST.gaps = ST.gaps || {}; const gp = {}; PT.gaps(S_(), d, { site: V.site, pole: V.pole }).forEach(x => { gp[x.tplId] = x; ST.gaps[d + '|' + x.tplId] = x; });
     const gl = tplAll.filter(t => !Array.isArray(t.days) || !t.days.length || t.days.includes(PT.dow(d))).sort((a, b) => PT.t2m(a.start) - PT.t2m(b.start)), gend = [];
