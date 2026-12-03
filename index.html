@@ -1831,10 +1831,14 @@ function empRender() {
     const avg = x => { const m = PT.dur(x.start, x.end), c = PT.valueToCycle(x.cycle); return c.type === 'every' ? m / (c.every || 1) : m * [1, 2, 3, 4].filter(i => (c.mask || 1) & (1 << (i - 1))).length / 4.33; };
     const dayTot = d => D.shifts.filter(x => x.day === d).reduce((t, x) => t + avg(x), 0), grand = D.shifts.reduce((t, x) => t + avg(x), 0);
     // Une même salle/pôle avec plusieurs postes (ex. Cuisinier et Serveur) : une option par poste
-    const placeOpt = (sel) => PT.SITES.flatMap(si => PT.POLES.flatMap(po => {
+    const placeOpt = (sel0) => { const [ss, sp, spo] = String(sel0).split('|');
+      // Shift sans poste précis dans un pôle à plusieurs postes : on présélectionne le premier poste (jamais un autre site/pôle)
+      const first = !spo && [...new Set(D.memberships.filter(m => m.site === ss && m.pole === sp && m.poste).map(m => m.poste))];
+      const sel = first && first.length > 1 ? `${ss}|${sp}|${first[0]}` : sel0;
+      return PT.SITES.flatMap(si => PT.POLES.flatMap(po => {
       const ps = [...new Set(D.memberships.filter(m => m.site === si && m.pole === po && m.poste).map(m => m.poste))];
       return ps.length > 1 ? ps.map(pt => [`${si}|${po}|${pt}`, `${placeLabel(si, po)} — ${pt}`]) : [[`${si}|${po}`, placeLabel(si, po)]];
-    })).map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    })).map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join(''); };
     const tpls = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.name).localeCompare(b.site + b.pole + b.name));
     const mine = D.memberships.map(m => `${m.site}|${m.pole}`);
     const tplOpts = tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`))).map(t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end} (${esc(daysLabel(t.days))})</option>`).join('');
