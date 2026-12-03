@@ -2387,7 +2387,8 @@ ACT.openBackup = () => {
   V.menu = false; render();
   ST.bkEl = openModal({ title: 'Sauvegarder / restaurer', body: `
     <div class="card" style="margin-bottom:12px"><b>Sauvegarder</b><p class="small muted" style="margin:6px 0 10px">Télécharge toutes les données dans un fichier JSON. À faire avant les gros changements.</p><button class="btn pri" data-a="bkExport">Télécharger la sauvegarde</button></div>
-    <div class="card" style="margin-bottom:12px"><b>Restaurer depuis un fichier</b><p class="small muted" style="margin:6px 0 10px">Accepte une sauvegarde de cette version <u>ou</u> de l'ancienne version de Basalte PT. <b>Remplace toutes les données actuelles.</b></p><input type="file" id="bk_f" accept=".json,application/json" style="height:auto;padding:8px"></div>`});
+    <div class="card" style="margin-bottom:12px"><b>Restaurer depuis un fichier</b><p class="small muted" style="margin:6px 0 10px">Accepte une sauvegarde de cette version <u>ou</u> de l'ancienne version de Basalte PT. <b>Remplace toutes les données actuelles.</b></p><input type="file" id="bk_f" accept=".json,application/json" style="height:auto;padding:8px"></div>
+    <div class="card" style="border-color:#dc2626"><b style="color:#fca5a5">Repartir de zéro</b><p class="small muted" style="margin:6px 0 10px">Efface <u>toutes</u> les données (fiches, shifts, absences, week-ends, réglages, créneaux types). Une sauvegarde est téléchargée avant.</p><button class="btn" style="border-color:#dc2626;color:#fca5a5" data-a="bkWipe">Tout effacer…</button></div>`});
   $('#bk_f', ST.bkEl).addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
@@ -2396,6 +2397,13 @@ ACT.openBackup = () => {
       if (await confirmBox(`Restaurer <b>${n} personne(s)</b> depuis « ${esc(f.name)} » ? Les données actuelles seront remplacées.${m.report ? `<br><span class="small muted">Ancien format converti : ${m.report.shifts} créneaux, ${m.report.covers} remplacements.</span>` : ''}`, 'Restaurer')) { Store.replaceAll(m.state, `Restauration depuis ${f.name}`); ST.bkEl.remove(); toast('Données restaurées'); render(); }
     } catch (err) { toast('Fichier illisible : ' + err.message, 5000); }
   });
+};
+ACT.bkWipe = async () => {
+  if (!(await confirmBox('Tout effacer ? Fiches, shifts, absences, rotations week-end, réglages et créneaux types seront supprimés. <b>Une sauvegarde JSON va être téléchargée d\'abord.</b>', 'Continuer', true))) return;
+  fileDownload(`basalte-pt_AVANT-EFFACEMENT_${PT.today()}.json`, Store.exportJSON());
+  if (!(await confirmBox('Dernière confirmation : repartir d\'une application <b>entièrement vide</b> ? Cette action ne peut pas être annulée (sauf en restaurant le fichier téléchargé).', 'Oui, tout effacer', true))) return;
+  Store.replaceAll(PT.emptyState(), 'Application remise à zéro');
+  ST.bkEl && ST.bkEl.remove(); toast('Application vide : tu repars de zéro', 5000); render();
 };
 ACT.bkExport = () => { fileDownload(`basalte-pt_${PT.today()}.json`, Store.exportJSON()); toast('Sauvegarde téléchargée'); };
 /* ── PDF ── */
