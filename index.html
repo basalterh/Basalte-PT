@@ -357,6 +357,18 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 .tm-row .dur{min-width:44px;text-align:right;font-weight:700;color:var(--accent)}
 .md.shiftmd .md-f{display:flex;gap:10px;justify-content:flex-end}
 @media (max-width:860px){.md.shiftmd .md-f .btn{flex:1;justify-content:center}}
+.seg2{display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--bg2,#0b0f18);border:1px solid var(--line,#2a3448);margin-bottom:14px}
+.seg2 button{flex:1;padding:10px 8px;border-radius:10px;font-weight:700;color:var(--muted);white-space:nowrap}
+.seg2 button.on{background:var(--accent);color:#06201e}
+.sim-help{margin:0 0 12px;line-height:1.5}
+.sc{border:1px solid var(--line,#2a3448);background:rgba(255,255,255,.025);border-radius:16px;padding:12px 14px 14px;margin-bottom:12px;display:flex;flex-direction:column;gap:12px}
+.sc-h{display:flex;align-items:center;justify-content:space-between}.sc-n{font-weight:800;font-size:13px;letter-spacing:.4px;text-transform:uppercase;color:var(--accent)}
+.sc .f{display:block;margin-bottom:6px}.sc select,.sc input[type=date]{width:100%;min-width:0;box-sizing:border-box}
+.sc-pp{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end}.sc-pp>div{min-width:0}.sc-ar{padding-bottom:12px;color:var(--muted);font-size:18px}
+.sc-dd{display:grid;grid-template-columns:1fr 1fr;gap:10px}.sc-dd>div{min-width:0}
+.sc-ck{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--muted);cursor:pointer}.sc-ck input{width:20px;height:20px;flex:none;accent-color:var(--accent)}
+@media (max-width:860px){.sc-pp{grid-template-columns:1fr}.sc-ar{display:none}.md.xl .md-f{display:flex;gap:10px}.md.xl .md-f .btn{flex:1;justify-content:center}}
+@media (max-width:860px){.sc .row.wrap>.grow{flex:1 1 100%}}
 </style>
 </head>
 <body>
@@ -1889,25 +1901,29 @@ ST.sim = { tab: 'chain', steps: [{ ownerId: '', coverId: '', from: PT.today(), t
 ACT.openSim = () => { V.menu = false; render(); ST.sim.res = null; ST.simEl = openModal({ title: 'Simulation d\'absence', cls: 'xl', body: '' }); simRender(); };
 function simSync() {
   const el = ST.simEl, Q = ST.sim; if (!el || !$('.sim-form', el)) return;
-  $$('[data-st]', el).forEach(r => { const s = Q.steps[+r.dataset.st]; s.ownerId = $('.o', r).value; s.coverId = $('.c', r).value; s.from = $('.f', r).value; s.to = $('.t', r).value; s.abs = $('.a', r).checked; });
-  $$('[data-sa]', el).forEach(r => { const a = Q.absences[+r.dataset.sa]; a.empId = $('.o', r).value; a.from = $('.f', r).value; a.to = $('.t', r).value; });
+  $$('[data-st]', el).forEach(r => { const s = Q.steps[+r.dataset.st]; s.ownerId = $('.o', r).value; s.coverId = $('.c', r).value; s.from = $('.df', r).value; s.to = $('.dt', r).value; s.abs = $('.a', r).checked; });
+  $$('[data-sa]', el).forEach(r => { const a = Q.absences[+r.dataset.sa]; a.empId = $('.o', r).value; a.from = $('.df', r).value; a.to = $('.dt', r).value; });
   const rp = $('#sim_r', el); if (rp) { Q.repl = rp.value; Q.newNom = $('#sim_nn', el).value; Q.newPrenom = $('#sim_np', el).value; }
 }
 function simRender() {
   const Q = ST.sim, el = ST.simEl, E = sortedEmps().filter(e => e.active !== false), pick = (sel) => `<option value="">— choisir —</option>${empOpts(sel, E)}`;
   const form = Q.tab === 'chain' ? `
-    <p class="small muted" style="margin-bottom:10px">Chaque ligne : <b>la personne de gauche est remplacée par celle de droite</b> sur la période. Les lignes s'enchaînent : ex. Quentin → Rachelle, puis Rachelle → Julien (Rachelle fait les créneaux de Quentin, Julien ceux de Rachelle).</p>
-    ${Q.steps.map((s, i) => `<div class="gr" data-st="${i}" style="--cols:1.2fr 1.2fr 1fr 1fr 28px"><select class="o">${pick(s.ownerId)}</select><select class="c">${pick(s.coverId)}</select><input type="date" class="f" value="${s.from}"><input type="date" class="t" value="${s.to}"><button class="x" data-a="simRmStep" data-i="${i}">✕</button>
-      <label class="row small muted" style="grid-column:1/-1;margin-bottom:6px"><input type="checkbox" class="a" ${s.abs ? 'checked' : ''}> Enregistrer comme absence de la personne remplacée (à l'application)</label></div>`).join('')}
-    <button class="btn sm" data-a="simAddStep">+ Ajouter une ligne</button>`
+    <p class="small muted sim-help">Qui remplace qui, et sur quelle période. Les lignes s'enchaînent : <b>Quentin → Rachelle</b>, puis <b>Rachelle → Julien</b> (Rachelle prend les shifts de Quentin, Julien ceux de Rachelle).</p>
+    ${Q.steps.map((s, i) => `<div class="sc" data-st="${i}"><div class="sc-h"><span class="sc-n">Ligne ${i + 1}</span><button class="btn ghost icon sm" data-a="simRmStep" data-i="${i}" aria-label="Supprimer la ligne">✕</button></div>
+      <div class="sc-pp"><div><label class="f">Absent·e</label><select class="o">${pick(s.ownerId)}</select></div><span class="sc-ar">→</span><div><label class="f">Remplacé·e par</label><select class="c">${pick(s.coverId)}</select></div></div>
+      <div class="sc-dd"><div><label class="f">Du</label><input type="date" class="df" value="${s.from}"></div><div><label class="f">Au</label><input type="date" class="dt" value="${s.to}"></div></div>
+      <label class="sc-ck"><input type="checkbox" class="a" ${s.abs ? 'checked' : ''}><span>Enregistrer aussi comme absence de la personne remplacée</span></label></div>`).join('')}
+    <button class="btn" data-a="simAddStep">+ Ajouter une ligne</button>`
     : `<p class="small muted" style="margin-bottom:10px">Plusieurs absences, <b>un seul remplaçant</b> (une nouvelle embauche ou une personne existante). L'outil calcule ses heures par semaine et signale les créneaux qui se chevauchent.</p>
-    ${Q.absences.map((a, i) => `<div class="gr" data-sa="${i}" style="--cols:1.4fr 1fr 1fr 28px"><select class="o">${pick(a.empId)}</select><input type="date" class="f" value="${a.from}"><input type="date" class="t" value="${a.to}"><button class="x" data-a="simRmAbs" data-i="${i}">✕</button></div>`).join('')}
-    <button class="btn sm" data-a="simAddAbs">+ Ajouter une absence</button>
-    <div class="row wrap" style="margin-top:12px"><div class="grow"><label class="f">Remplaçant·e</label><select id="sim_r" data-a="simRepl"><option value="new"${Q.repl === 'new' ? ' selected' : ''}>Nouvelle embauche</option>${E.map(e => `<option value="${e.id}"${Q.repl === e.id ? ' selected' : ''}>${esc(full(e))}</option>`).join('')}</select></div>
-      <div class="grow ${Q.repl === 'new' ? '' : 'hide'}"><label class="f">Nom</label><input id="sim_nn" value="${esc(Q.newNom)}"></div><div class="grow ${Q.repl === 'new' ? '' : 'hide'}"><label class="f">Prénom</label><input id="sim_np" value="${esc(Q.newPrenom)}"></div></div>`;
-  setModal(el, { body: `<div class="tabs"><button class="${Q.tab === 'chain' ? 'on' : ''}" data-a="simTab" data-t="chain">Remplacements en chaîne</button><button class="${Q.tab === 'single' ? 'on' : ''}" data-a="simTab" data-t="single">Un seul remplaçant</button></div>
+    ${Q.absences.map((a, i) => `<div class="sc" data-sa="${i}"><div class="sc-h"><span class="sc-n">Absence ${i + 1}</span><button class="btn ghost icon sm" data-a="simRmAbs" data-i="${i}" aria-label="Supprimer l'absence">✕</button></div>
+      <div><label class="f">Absent·e</label><select class="o">${pick(a.empId)}</select></div>
+      <div class="sc-dd"><div><label class="f">Du</label><input type="date" class="df" value="${a.from}"></div><div><label class="f">Au</label><input type="date" class="dt" value="${a.to}"></div></div></div>`).join('')}
+    <button class="btn" data-a="simAddAbs">+ Ajouter une absence</button>
+    <div class="sc" style="margin-top:14px"><div class="sc-h"><span class="sc-n">Remplaçant·e</span></div><div class="row wrap"><div class="grow"><label class="f">Qui remplace ?</label><select id="sim_r" data-a="simRepl"><option value="new"${Q.repl === 'new' ? ' selected' : ''}>Nouvelle embauche</option>${E.map(e => `<option value="${e.id}"${Q.repl === e.id ? ' selected' : ''}>${esc(full(e))}</option>`).join('')}</select></div>
+      <div class="grow ${Q.repl === 'new' ? '' : 'hide'}"><label class="f">Nom</label><input id="sim_nn" value="${esc(Q.newNom)}"></div><div class="grow ${Q.repl === 'new' ? '' : 'hide'}"><label class="f">Prénom</label><input id="sim_np" value="${esc(Q.newPrenom)}"></div></div></div>`;
+  setModal(el, { body: `<div class="seg2"><button class="${Q.tab === 'chain' ? 'on' : ''}" data-a="simTab" data-t="chain">En chaîne</button><button class="${Q.tab === 'single' ? 'on' : ''}" data-a="simTab" data-t="single">Un seul remplaçant</button></div>
     <div class="sim-form">${form}</div><div id="simres">${Q.res ? simResultHtml() : ''}</div>`,
-    foot: `<button class="btn pri" data-a="simRun">Simuler</button>${Q.res ? '<button class="btn" data-a="simApply">Appliquer au planning</button>' : ''}` });
+    foot: `<button class="btn" data-a="closeModal">Fermer</button>${Q.res ? '<button class="btn" data-a="simApply">Appliquer au planning</button>' : ''}<button class="btn pri" data-a="simRun">Simuler</button>` });
 }
 ACT.simTab = d => { simSync(); ST.sim.tab = d.t; ST.sim.res = null; simRender(); };
 ACT.simAddStep = () => { simSync(); const l = ST.sim.steps[ST.sim.steps.length - 1] || {}; ST.sim.steps.push({ ownerId: l.coverId || '', coverId: '', from: l.from || PT.today(), to: l.to || PT.today(), abs: false }); simRender(); };
