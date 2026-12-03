@@ -319,6 +319,24 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
   .rctbl td.rcn .dot{width:7px;height:7px;margin-right:2px}
   .rctbl td:last-child,.rctbl th:last-child{padding-right:6px}
 }
+
+/* ── Même structure partout : en-tête fin + barre du bas ── */
+:root{--top:52px;--side:0px}
+#app{grid-template-columns:1fr;grid-template-rows:var(--top) 1fr auto;grid-template-areas:'top' 'main' 'bot'}
+.top{gap:8px;padding:0 12px}
+.side{display:none;position:fixed;top:calc(var(--top) + var(--st));bottom:calc(43px + var(--sb));left:0;right:auto;width:min(400px,100%);z-index:30;grid-area:unset;border-right:1px solid var(--line);box-shadow:var(--shadow)}
+.side.open{display:flex}
+.bottom{display:flex;justify-content:center;grid-area:bot;background:var(--surface);border-top:1px solid var(--line);padding:0 4px var(--sb)}
+.bottom button{flex:1;max-width:170px;height:42px;padding:0;display:flex;align-items:center;justify-content:center;color:var(--muted)} .bottom button.on{color:var(--accent)}
+.navlabel{background:none;border:0;color:var(--text);font-weight:700;font-size:15px;text-align:left;padding:0;cursor:pointer;flex:0 1 auto;min-width:0}
+.top .btn.act{border-color:var(--accent);color:var(--accent)}
+.menu{position:fixed;top:auto;bottom:calc(46px + var(--sb));right:10px;left:auto;max-height:calc(100dvh - 140px);overflow:auto}
+.menu.vm{left:10px;right:auto;min-width:250px} .menu.vm button{align-items:flex-start} .menu.vm button span{width:16px;color:var(--accent)} .menu.vm button.on{color:var(--accent)}
+.menu.fpop{top:calc(var(--top) + var(--st) + 4px);bottom:auto;right:10px;min-width:240px;padding:12px}
+.daypad{max-width:860px;margin:0 auto}
+.dpills{max-width:860px;margin:0 auto}
+@media (min-width:861px){.logo span{display:inline}.side{width:380px}}
+.top .spacer{display:block!important;flex:1}
 </style>
 </head>
 <body>
@@ -1117,24 +1135,17 @@ function render() {
   const last = Store.last;
   root.innerHTML = `
   <header class="top">
-    <button class="btn ghost icon hide-d" data-a="toggleSide" aria-label="Fiches employés" style="display:none">${ICON_USER}</button>
     <div class="logo"><span>Basalte </span><b>PT</b></div>
-    ${V.view === 'recap' ? '' : `<div class="row"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button>
-      <button class="btn hide-m" data-a="nav" data-n="0">Aujourd'hui</button><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>`}
-    <div class="navlabel ellip">${viewLabel()}</div>
-    <div class="seg hide-m">${views.map(([v, l]) => `<button class="${V.view === v ? 'on' : ''}" data-a="view" data-v="${v}">${l}</button>`).join('')}</div>
+    ${V.view === 'recap' ? '' : `<div class="row"><button class="btn icon" data-a="nav" data-n="-1" aria-label="Précédent">‹</button><button class="btn icon" data-a="nav" data-n="1" aria-label="Suivant">›</button></div>`}
+    <button class="navlabel ellip" data-a="nav" data-n="0" title="Revenir à aujourd'hui">${viewLabel()}</button>
     <div class="spacer"></div>
-    ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}<span class="hide-m"> conflit${conf.length > 1 ? 's' : ''}</span></button>` : ''}
-    <button class="btn hide-m" data-a="openSim">Simulation</button>
-    ${mob && V.view === 'week' ? `<button class="btn icon" data-a="toggleVm" aria-label="Affichage">${ICON_VIEW}</button>` : ''}
-    ${mob ? `<button class="btn icon" data-a="toggleSide" aria-label="Fiches employés">${ICON_USER}</button>` : '<button class="btn icon" data-a="toggleMenu" aria-label="Menu">⋯</button>'}
-    ${V.menu ? menuHtml() : ''}${V.vm && mob ? vmHtml() : ''}
+    ${conf.length ? `<button class="chip bad" data-a="showConflicts" title="Une personne est placée deux fois en même temps">⚠ ${conf.length}</button>` : ''}
+    <button class="btn icon${(V.site || V.pole || V.empId) ? ' act' : ''}" data-a="toggleFp" aria-label="Filtres" title="Filtres">${ICON_FILTER}</button>
+    ${V.fp ? fpHtml() : ''}
   </header>
   <aside class="side${V.side ? ' open' : ''}">
     <div class="side-h">
-      <div class="row" style="margin-bottom:8px"><div class="grow"><select data-a="filter" data-k="site" aria-label="Site">${siteOpts(V.site, true)}</select></div>
-        <div class="grow"><select data-a="filter" data-k="pole" aria-label="Pôle">${poleOpts(V.pole, true)}</select></div>
-        ${mob ? '<button class="btn ghost icon" data-a="toggleSide">✕</button>' : ''}</div>
+      <div class="row" style="margin-bottom:8px"><div class="grow"><b>Fiches employés</b></div><button class="btn ghost icon" data-a="toggleSide" aria-label="Fermer">✕</button></div>
       <button class="btn pri" style="width:100%" data-a="newEmp">+ Nouvelle fiche</button>
     </div>
     <div class="side-list">${visibleEmps().map(e => {
@@ -1149,11 +1160,15 @@ function render() {
     <div class="side-f">${V.empId ? '<button class="btn sm" data-a="focusEmp" data-id="">Voir tout le monde</button>' : 'Semaine du ' + fmtDate(PT.mondayOf(V.date))}
       <div style="margin-top:6px">${Store.mode === 'online' ? '● En ligne · ' + esc(Store.user) : '○ Local (hors-ligne)'}${last ? `<br>Dernière modif. : ${esc(new Date(last.t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))} par ${esc(last.user)}` : ''}</div></div>
   </aside>
-  <main class="main" id="main">${mob ? `<div class="mfilt"><select data-a="filter" data-k="site" aria-label="Site">${siteOpts(V.site, true)}</select><select data-a="filter" data-k="pole" aria-label="Pôle">${poleOpts(V.pole, true)}</select></div>` : ''}${mainHtml()}</main>
+  <main class="main" id="main">${mainHtml()}</main>
   <nav class="bottom">
-    ${[['week', 'Planning', NAVI.week], ['month', 'Mois', NAVI.month], ['recap', 'Récap', NAVI.recap]].map(([v, l, ic]) => `<button aria-label="${l}" class="${V.view === v || (v === 'week' && V.view === 'year') ? 'on' : ''}" data-a="view" data-v="${v}">${ic}</button>`).join('')}
-    <button data-a="openSim" aria-label="Simulation">${NAVI.sim}</button><button data-a="toggleMenu" aria-label="Plus">${NAVI.more}</button>
-  </nav>`;
+    <button data-a="toggleVm" aria-label="Planning" title="Planning : choisir l'affichage" class="${['week', 'month', 'year'].includes(V.view) ? 'on' : ''}">${NAVI.week}</button>
+    <button data-a="view" data-v="recap" aria-label="Récap" title="Récap des heures" class="${V.view === 'recap' ? 'on' : ''}">${NAVI.recap}</button>
+    <button data-a="openSim" aria-label="Simulation" title="Simulation d'absence">${NAVI.sim}</button>
+    <button data-a="toggleSide" aria-label="Fiches employés" title="Fiches employés" class="${V.side ? 'on' : ''}">${ICON_USER}</button>
+    <button data-a="toggleMenu" aria-label="Plus" title="Réglages, historique, sauvegarde…" class="${V.menu ? 'on' : ''}">${NAVI.more}</button>
+  </nav>
+  ${V.menu ? menuHtml() : ''}${V.vm ? vmHtml() : ''}`;
   const m = $('.main'); if (m) { m.scrollTop = sc; m.scrollLeft = scx; }
   if (V.view === 'week' && !mob && !sc) { const g = $('#wkgrid'); if (g && g.dataset.first) $('.main').scrollTop = +g.dataset.first; }
 }
@@ -1174,11 +1189,29 @@ function daysLabel(days) {
 }
 const ICON_USER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
 const ICON_VIEW = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
+const ICON_FILTER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg>';
+const wkc = () => V.wkc || (isMobile() ? 'day' : 'grid');
 function vmHtml() {
-  const mm = V.wkModeM || 'day';
-  return `<div class="menu vm">${[['day', 'Jour'], ['line', 'Horizontal'], ['team', 'Par personne']].map(([k, l]) => `<button class="${mm === k ? 'on' : ''}" data-a="wkModeM" data-m="${k}"><span>${mm === k ? '✓' : ''}</span>${l}</button>`).join('')}</div>`;
+  const cur = V.view === 'week' ? wkc() : V.view, wide = !isMobile();
+  const items = [['day', 'Jour', 'Liste des créneaux d\'une journée'], ['line', 'Horizontal', 'Frise des heures, une ligne par personne']].concat(wide ? [['grid', 'Heures (grille)', 'Jours en colonnes, heures en lignes']] : [])
+    .concat([['team', 'Par personne', 'Tableau personne × jour'], ['month', 'Mois', 'Vue du mois'], ['year', 'Année', 'Vue de l\'année']]);
+  return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}<hr><button data-a="nav" data-n="0"><span></span>Aujourd'hui</button></div>`;
 }
-ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; render(); };
+function fpHtml() {
+  return `<div class="menu fpop"><label class="f">Salle</label><select data-a="filter" data-k="site" aria-label="Salle">${siteOpts(V.site, true)}</select>
+    <label class="f" style="margin-top:8px">Pôle</label><select data-a="filter" data-k="pole" aria-label="Pôle">${poleOpts(V.pole, true)}</select>
+    ${V.empId ? `<button class="btn sm" style="margin-top:10px;width:100%;justify-content:center" data-a="focusEmp" data-id="">Voir tout le monde</button>` : ''}
+    ${(V.site || V.pole) ? `<button class="btn sm ghost" style="margin-top:6px;width:100%;justify-content:center" data-a="clearFilters">Retirer les filtres</button>` : ''}</div>`;
+}
+ACT.toggleFp = () => { V.fp = !V.fp; V.menu = false; V.vm = false; render(); };
+ACT.clearFilters = () => { V.site = ''; V.pole = ''; render(); };
+ACT.vmPick = d => {
+  V.vm = false;
+  if (d.k === 'month' || d.k === 'year') V.view = d.k;
+  else { V.view = 'week'; V.wkc = d.k; }
+  render();
+};
+ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; V.fp = false; render(); };
 function menuHtml() {
   const it = (a, i, l) => `<button data-a="${a}"><span>${i}</span>${l}</button>`;
   return `<div class="menu">${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
@@ -1186,7 +1219,13 @@ function menuHtml() {
     ${Store.mode === 'online' ? '<hr>' + it('logout', '⏏', 'Déconnexion') : ''}</div>`;
 }
 function mainHtml() {
-  if (V.view === 'week') return isMobile() ? mobileWeekHtml() : weekHtml();
+  if (V.view === 'week') {
+    const c = wkc();
+    if (c === 'day' || (isMobile() && c === 'grid')) { V.wkModeM = 'day'; return mobileWeekHtml(); }
+    if (c === 'grid') { V.wkMode = 'auto'; return weekHtml(); }
+    if (isMobile()) { V.wkModeM = c; return mobileWeekHtml(); }
+    V.wkMode = c; return weekHtml();
+  }
   if (V.view === 'month') return monthHtml();
   if (V.view === 'year') return yearHtml();
   return recapHtml();
@@ -1196,20 +1235,22 @@ function mainHtml() {
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-a]');
   if (V.vm && !(t && t.dataset.a === 'toggleVm') && !e.target.closest('.vm')) { V.vm = false; if (!t) { render(); return; } }
+  if (V.fp && !(t && t.dataset.a === 'toggleFp') && !e.target.closest('.fpop')) { V.fp = false; if (!t) { render(); return; } }
+  if (V.side && !(t && t.dataset.a === 'toggleSide') && !e.target.closest('.side') && !e.target.closest('.ov') && !e.target.closest('.bottom') && !e.target.closest('.top')) { V.side = false; render(); }
   if (V.menu && !(t && t.dataset.a === 'toggleMenu') && !e.target.closest('.menu')) { V.menu = false; if (!t) { render(); return; } }
   if (!t) return;
   if (t.tagName === 'SELECT' || t.tagName === 'INPUT') return;
   const f = ACT[t.dataset.a];
-  if (f) { const inMenu = !!t.closest('.menu'); if (inMenu) V.menu = false; f(t.dataset, t, e); if (inMenu) render(); }
+  if (f) { const inMenu = !!t.closest('.menu') && !t.closest('.fpop'); if (inMenu) { V.menu = false; V.vm = false; } f(t.dataset, t, e); if (inMenu) render(); }
 });
 document.addEventListener('change', e => {
   const t = e.target.closest('select[data-a],input[data-a]'); if (!t) return;
   const f = ACT[t.dataset.a]; if (f) f(t.dataset, t, e);
 });
 ACT.closeModal = (d, t) => t.closest('.ov').remove();
-ACT.toggleMenu = () => { V.menu = !V.menu; V.vm = false; render(); };
-ACT.toggleSide = () => { V.side = !V.side; render(); };
-ACT.view = d => { V.view = d.v; V.menu = false; render(); };
+ACT.toggleMenu = () => { V.menu = !V.menu; V.vm = false; V.fp = false; render(); };
+ACT.toggleSide = () => { V.side = !V.side; V.menu = V.vm = V.fp = false; render(); };
+ACT.view = d => { V.view = d.v; V.menu = V.vm = V.fp = false; render(); };
 ACT.filter = (d, t) => { V[d.k] = t.value; render(); };
 ACT.focusEmp = d => { V.empId = V.empId === d.id ? '' : d.id; if (isMobile()) V.side = false; render(); };
 ACT.nav = d => {
@@ -1251,7 +1292,7 @@ function weekHtml() {
   const per = days.map(d => viewBlocks(d));
   const crowd = Math.max(0, ...per.map(bl => Math.max(0, ...bl.map(b => bl.filter(x => PT.overlap(x.start, x.end, b.start, b.end)).length))));
   const mode = V.wkMode === 'auto' ? 'grid' : V.wkMode;
-  const bar = `<div class="row wrap" style="padding:10px 14px 0"><div class="seg">${[['line', 'Horizontal'], ['grid', 'Vertical'], ['team', 'Par personne']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-a="wkMode" data-m="${k}">${l}</button>`).join('')}</div>
+  const bar = `<div class="row wrap" style="padding:10px 14px 0">
     ${mode === 'line' ? `<div class="seg">${days.map(d => `<button class="${V.wkDay === d || (V.wkDay !== 'all' && !days.includes(V.wkDay) && d === V.date) ? 'on' : ''}" data-a="wkDay" data-d="${d}">${PT.DAYS3[PT.dow(d)]} ${PT.pdate(d).getDate()}</button>`).join('')}<button class="${V.wkDay === 'all' ? 'on' : ''}" data-a="wkDay" data-d="all">Semaine</button></div>` : ''}</div>`;
   if (mode === 'team') return bar + weekTeamHtml(days, per);
   if (mode === 'line') return bar + weekLineHtml(days, per);
@@ -1342,7 +1383,7 @@ function dayListHtml() {
   const pills = days.map(d => { const n = viewBlocks(d).length;
     return `<button class="dpill${d === V.date ? ' on' : ''}${d === tod ? ' today' : ''}" data-a="pickDay" data-d="${d}"><div class="d">${PT.DAYS3[PT.dow(d)]}</div><div class="n">${PT.pdate(d).getDate()}</div><div class="c">${PT.MONTHS[PT.pdate(d).getMonth()].slice(0, 3).toLowerCase()}</div></button>`; }).join('');
   const bl = viewBlocks(V.date);
-  return `<div class="dpills">${pills}</div><div class="pad" style="padding-top:4px">
+  return `<div class="dpills">${pills}</div><div class="pad daypad" style="padding-top:4px">
     <div class="row" style="margin-bottom:10px"><div class="grow"><b>${fmtDateLong(V.date)}</b></div><button class="btn sm" data-a="addSlot" data-d="${V.date}">+ Créneau</button></div>
     ${gapsHtml(V.date)}
     ${bl.length ? bl.map(b => `<div class="slot" data-a="openSlot" data-k="${regBlock(b)}"><div class="bar" style="background:${b.color}"></div>
