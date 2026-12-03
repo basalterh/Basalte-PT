@@ -428,6 +428,7 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .flc b{font-size:13px;color:var(--text)}
 .flc span{font-size:11px;color:var(--accent);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .flc span{font-size:10.5px}
+.bh2{font-size:11.5px;font-weight:600;opacity:.8}
 </style>
 </head>
 <body>
@@ -1451,9 +1452,13 @@ function filterCell() {
   const full = `${V.site || 'Toutes salles'} · ${V.pole ? poleLabel(V.pole) : 'Tous pôles'}`;
   return `<div class="flc" title="${esc(full)}"><b>${V.site ? esc(V.site) : 'Salles'}</b><span>${V.pole ? esc(ab(poleLabel(V.pole))) : 'Pôles'}</span></div>`;
 }
+// Poste occupé : le poste de la fiche pour ce site/pôle (ex. Serveur), à défaut le nom du pôle
+const blockPoste = b => { const m = ((b.w || {}).memberships || []).find(x => x.site === b.o.site && x.pole === b.o.pole);
+  return (m && m.poste) || poleLabel(b.o.pole); };
 function blockInner(b, showPlace) {
-  return `<div class="t">${b.start}–${b.end}${b.conflict ? ' ⚠' : ''} <span class="bh">· ${PT.fmtH(b.o.mins)}</span></div><div class="n">${esc(b.label)}</div>
-    ${b.sub ? `<div class="s">${esc(b.sub)}</div>` : ''}${showPlace ? `<div class="s">${esc(b.place)}</div>` : ''}`;
+  return `<div class="n">${esc(b.label)}</div>${b.sub ? `<div class="s">${esc(b.sub)}</div>` : ''}
+    <div class="t">${b.start}–${b.end}${b.conflict ? ' ⚠' : ''}</div><div class="bh2">${PT.fmtH(b.o.mins)}</div>
+    <div class="s">${showPlace ? esc(b.o.site) + ' · ' : ''}${esc(blockPoste(b))}</div>`;
 }
 
 /* ── Semaine (Mac / iPad) ── */
