@@ -383,6 +383,9 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.7}
 .fp-i.on{background:rgba(93,217,211,.14);color:var(--accent)}
 .fp-c{width:18px;flex:none;text-align:center;font-weight:800}
 .fp-l{display:flex;flex-direction:column;gap:2px}.fp-l small{font-weight:500;color:var(--muted);font-size:11px}
+input[type=date],input[type=time]{display:flex;align-items:center;justify-content:center;text-align:center;height:46px;min-height:46px;padding-top:0;padding-bottom:0;line-height:normal}
+input[type=date]::-webkit-date-and-time-value{text-align:center;width:100%;min-height:0;margin:0;padding:0;line-height:normal}
+input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;align-items:center;padding:0;width:100%}
 </style>
 </head>
 <body>
