@@ -1528,14 +1528,14 @@ function weekGridHtml(days, per) {
   const cols = days.map((d, i) => {
     const bl = per[i];
     // Groupes de shifts qui se chevauchent : la largeur n'est partagée qu'entre les shifts réellement simultanés.
-    // Dans un groupe : cuisiniers à gauche, puis serveurs, puis le reste ; ensuite par nom. Une personne garde la même colonne dans son groupe.
+    // Dans un groupe : cuisiniers à gauche, puis serveurs, puis le reste ; à poste égal, le shift le plus tôt à gauche (puis par nom). Une personne garde la même colonne dans son groupe.
     const rank = b => { const t = PT.norm(blockPoste(b)); return /cuisin|chef|commis|plonge/.test(t) ? 0 : /serv|salle|bar/.test(t) ? 1 : 2; };
     const sorted = bl.slice().sort((x, y) => PT.t2m(x.start) - PT.t2m(y.start)), groups = []; let gEnd = -1;
     sorted.forEach(b => { if (!groups.length || PT.t2m(b.start) >= gEnd) { groups.push([]); gEnd = -1; } groups[groups.length - 1].push(b); gEnd = Math.max(gEnd, PT.t2m(b.end, true)); });
     groups.forEach(g => {
       const who = {};
       g.forEach(b => { const w = (who[b.workerId] ||= { r: 9, n: PT.norm(b.label), bl: [] }); w.r = Math.min(w.r, rank(b)); w.bl.push(b); });
-      const ppl = Object.values(who).sort((x, y) => x.r - y.r || x.n.localeCompare(y.n)), laneOf = [];
+      const ppl = Object.values(who).map(w => (w.t = Math.min(...w.bl.map(b => PT.t2m(b.start))), w)).sort((x, y) => x.r - y.r || x.t - y.t || x.n.localeCompare(y.n)), laneOf = [];
       ppl.forEach(w => { let l = laneOf.findIndex(list => !list.some(o => w.bl.some(b => PT.overlap(b.start, b.end, o.start, o.end)))); if (l < 0) { l = laneOf.length; laneOf.push([]); } laneOf[l].push(...w.bl); w.bl.forEach(b => { b.lane = l; }); });
       g.forEach(b => { b.cols = Math.max(1, laneOf.length); });
     });
