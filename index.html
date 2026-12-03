@@ -370,6 +370,12 @@ label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-t
 @media (max-width:860px){.sc-pp{grid-template-columns:1fr}.sc-ar{display:none}.md.xl .md-f{display:flex;gap:10px}.md.xl .md-f .btn{flex:1;justify-content:center}}
 @media (max-width:860px){.sc .row.wrap>.grow{flex:1 1 100%}}
 .datenav .btn.icon{font-size:26px;line-height:1;font-weight:700;padding:0 0 3px}
+input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;text-align:left;min-height:44px}
+input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type=date]::-webkit-calendar-picker-indicator{opacity:.7}
+.sc-dd>div,.sc-pp>div,.tm-row>*{min-width:0}
+.sc-dd{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.sc{overflow:hidden}
 </style>
 </head>
 <body>
