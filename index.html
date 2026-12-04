@@ -1017,7 +1017,9 @@ function simulate(S, steps, opts = {}) {
 const REPL_DAYS = { all: () => true, we: d => dow(d) >= 5, wd: d => dow(d) < 5 };
 function replSlots(S, spec) {
   const matched = [], rest = []; let already = 0;
+  const ab = spec.absId && S.absences[spec.absId]; // absence existante limitée à un site / pôle : les autres postes restent actifs
   rangeDays(spec.from, spec.to).forEach(date => occurrences(S, spec.ownerId, date).forEach(o => {
+    if (ab && ((ab.site && o.site !== ab.site) || (ab.pole && o.pole !== ab.pole))) return;
     if (o.cover) { already++; return; }
     const gi = spec.groups.findIndex(g => g.coverId && g.coverId !== spec.ownerId && (!g.poles || !g.poles.length || g.poles.includes(o.pole)) && (REPL_DAYS[g.days || 'all'] || REPL_DAYS.all)(date));
     (gi >= 0 ? matched.push({ o, gi }) : rest.push(o));
@@ -3160,7 +3162,7 @@ function replResultHtml() {
     ${p.already ? `<div class="small muted">${p.already} créneau(x) étaient déjà remplacés : ils ne sont pas modifiés.</div>` : ''}
     ${conf.length ? `<div class="warn-box" style="margin:0">⚠ ${conf.length} conflit(s) d'horaire : le·la remplaçant·e travaille déjà à ce moment-là (${[...new Set(conf.map(n => full(emp(n.cover))))].join(', ')}) : ${dts(conf)}.</div>` : ''}
     ${outc.length ? `<div class="warn-box" style="margin:0">⚠ ${outc.length} créneau(x) confiés à quelqu'un <b>hors contrat</b> ce jour-là : ${dts(outc)}.</div>` : ''}
-    <div class="small muted">${spec.absId && S_().absences[spec.absId] ? `Absence de ${esc(own.prenom)} déjà enregistrée : <b>${absLabel(spec.absType || S_().absences[spec.absId].type || 'cp')}</b>${spec.absType && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ' (motif mis à jour)' : ''}.` : spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
+    <div class="small muted">${spec.absId && S_().absences[spec.absId] ? `Absence de ${esc(own.prenom)} déjà enregistrée : <b>${absLabel(spec.absType || S_().absences[spec.absId].type || 'cp')}</b>${spec.absType && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ' (motif mis à jour)' : ''}${(() => { const a = S_().absences[spec.absId]; return a.site || a.pole ? `<br>Absence limitée à <b>${esc([a.site, a.pole ? poleLabel(a.pole) : ''].filter(Boolean).join(' · '))}</b> : ses autres postes ne sont pas concernés.` : ''; })()}` : spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
 }
 ACT.replApply = async () => {
   const R = ST.repl.res; if (!R) return; const { spec, plan: p } = R, S = S_();
