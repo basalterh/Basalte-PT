@@ -2076,8 +2076,15 @@ function empRender() {
     })).map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join(''); };
     const tpls = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.name).localeCompare(b.site + b.pole + b.name));
     const mine = D.memberships.map(m => `${m.site}|${m.pole}`);
-    const tplOpts = tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`))).map(t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end} (${esc(daysLabel(t.days))})</option>`).join('');
-    const curT = (S_().settings.templates || {})[ST.tplSel] || tpls.slice().sort((a, b) => (mine.includes(`${b.site}|${b.pole}`) - mine.includes(`${a.site}|${a.pole}`)))[0];
+    // Liste groupée : postes de la personne d'abord, puis le reste ; site → pôle → heure de début
+    const pr = p => ['ACCUEIL', 'RESTAURATION', 'EVENEMENT'].indexOf(p) < 0 ? 9 : ['ACCUEIL', 'RESTAURATION', 'EVENEMENT'].indexOf(p), isMine = t => mine.includes(`${t.site}|${t.pole}`);
+    const ord = tpls.slice().sort((a, b) => (isMine(b) - isMine(a)) || PT.SITES.indexOf(a.site) - PT.SITES.indexOf(b.site) || pr(a.pole) - pr(b.pole) || a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
+    const dl = t => daysLabel(t.days).replace(/ /g, ', ');
+    const optOf = t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(t.name)} ${t.start}–${t.end} · ${esc(dl(t))}</option>`;
+    const grp = list => { const g = []; list.forEach(t => { const k = `${t.site}|${t.pole}`, l = g[g.length - 1]; if (l && l.k === k) l.items.push(t); else g.push({ k, t, items: [t] }); }); return g.map(x => `<optgroup label="${esc(placeLabel(x.t.site, x.t.pole))}">${x.items.map(optOf).join('')}</optgroup>`).join(''); };
+    const mineL = ord.filter(isMine), othL = ord.filter(t => !isMine(t));
+    const tplOpts = mineL.length && othL.length ? `<option disabled>── Postes de ${esc(D.prenom || 'cette personne')} ──</option>${grp(mineL)}<option disabled>── Autres postes ──</option>${grp(othL)}` : grp(ord);
+    const curT = (S_().settings.templates || {})[ST.tplSel] || ord[0];
     const tplBox = `<div class="card tplbox" style="margin-bottom:12px"><b>Ajouter depuis un shift type</b>${tpls.length ? `
       <select id="tp_t" data-a="empTplPick" style="margin:8px 0">${tplOpts}</select>
       <div class="dayck">${PT.DAYS3.map((n, k) => `<label><input type="checkbox" class="tp-d" value="${k}"${(!curT || !curT.days || !curT.days.length || curT.days.includes(k)) ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div>
