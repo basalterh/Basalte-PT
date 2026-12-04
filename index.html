@@ -2173,7 +2173,32 @@ ACT.empAddSh = d => { empSync(); const m = ST.emp.memberships[0] || { site: 'BE1
 ACT.empRmSh = d => { empSync(); ST.emp.shifts.splice(+d.i, 1); empRender(); };
 ACT.empAddAb = () => { empSync(); ST.emp.absences.push({ id: null, from: '', to: '', site: null, pole: null, type: '', _open: true }); empRender(); };
 ACT.abAdj = d => { empSync(); const a = ST.emp.absences[+d.i]; a._open = !a._open; empRender(); };
-ACT.empRmAb = d => { empSync(); ST.emp.absences.splice(+d.i, 1); empRender(); };
+// Remplacements déjà posés sur cette absence (créneaux de la personne, dans les dates et le périmètre enregistrés)
+function abCovers(D, a) {
+  if (!D.id || !a.id) return [];
+  const S = S_(), sv = S.absences[a.id] || a;
+  return Object.values(S.covers).filter(c => c.empId === D.id && c.date >= sv.from && c.date <= sv.to
+    && (!sv.site || c.site === sv.site) && (!sv.pole || c.pole === sv.pole));
+}
+function abAsk(text) {
+  return new Promise(res => {
+    const el = openModal({ title: 'Supprimer cette absence ?', body: `<p>${text}</p>`, cls: '',
+      foot: '<button class="btn" data-x="no">Annuler</button><button class="btn" data-x="keep">Garder les remplacements</button><button class="btn bad" data-x="drop">Annuler aussi les remplacements</button>' });
+    el.addEventListener('click', e => { const x = e.target.closest('[data-x]'); if (!x) return; el.remove(); res(x.dataset.x); });
+    el.querySelector('[data-a=closeModal]').addEventListener('click', () => res('no'));
+  });
+}
+ACT.empRmAb = async d => {
+  empSync(); const D = ST.emp, a = D.absences[+d.i]; if (!a) return;
+  const cv = abCovers(D, a);
+  if (cv.length) {
+    const S = S_(), names = [...new Set(cv.map(c => PT.nameOf(S, c.coverId)))].join(', ');
+    const r = await abAsk(`Cette absence a <b>${cv.length} créneau${cv.length > 1 ? 'x' : ''} déjà remplacé${cv.length > 1 ? 's' : ''}</b> (${esc(names)}).<br><br><b>Annuler aussi les remplacements</b> : les créneaux reviennent à la personne, sans heures dues ni heures supp.<br><b>Garder les remplacements</b> : les remplaçants gardent leurs heures et la personne absente est comptée en heures dues.<br><br>Rien n'est appliqué avant « Enregistrer » dans la fiche.`);
+    if (r === 'no') return;
+    if (r === 'drop') (D._dropCovers ||= []).push(...cv.map(c => c.id));
+  }
+  D.absences.splice(+d.i, 1); empRender();
+};
 ACT.empSave = () => {
   empSync(); const D = ST.emp, S = S_();
   if (!D.nom.trim() && !D.prenom.trim()) return toast('Renseigne au moins un nom ou un prénom');
@@ -2194,6 +2219,7 @@ ACT.empSave = () => {
       if (cur && (cur.start !== row.start || cur.end !== row.end || cur.day !== row.day || cur.site !== row.site || cur.pole !== row.pole)) removeShift(tx, S, cur), tx.put('shifts', PT.uid('s'), row);
       else tx.put('shifts', s.id || PT.uid('s'), row);
     });
+    (D._dropCovers || []).forEach(cid => PT.clearCover(tx, S, cid));
     const keepA = new Set(D.absences.filter(a => a.id).map(a => a.id));
     Object.values(S.absences).filter(a => a.empId === id && !keepA.has(a.id)).forEach(a => tx.del('absences', a.id));
     D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null, ...(a.type && a.type !== 'cp' ? { type: a.type } : {}), ...(a.rhId ? { rhType: a.rhType || '', rhSnap: a.rhSnap || absSnap(a) } : {}) }));
