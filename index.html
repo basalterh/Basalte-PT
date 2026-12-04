@@ -3098,8 +3098,9 @@ function rcTip(kind, id) {
 /* ═══ Remplacement : une absence, plusieurs remplaçants selon les pôles et les jours ═══ */
 const ABS_MOTIFS = [['cp', 'Congés payés (comptés comme des heures faites)'], ['injust', 'Absence non justifiée (heures dues à l\'entreprise)'], ['autre', 'Autre : maladie… (neutre : ni heures dues ni heures en plus)'], ['none', 'Ne pas enregistrer d\'absence']];
 const absLabel = k => ({ cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre absence' })[k] || '';
-ST.repl = { ownerId: '', from: PT.today(), to: PT.addDays(PT.today(), 34), motif: 'cp', abs: '', groups: [{ coverId: '', poles: [], days: 'all' }], res: null };
-ACT.openRepl = () => { V.menu = false; render(); ST.repl.res = null; ST.replEl = openModal({ title: 'Remplacement', cls: 'xl', body: '' }); replRender(); };
+const replNew = () => ({ ownerId: '', from: '', to: '', motif: 'cp', abs: '', groups: [{ coverId: '', poles: [], days: 'all' }], res: null });
+ST.repl = replNew();
+ACT.openRepl = () => { V.menu = false; render(); ST.repl = replNew(); ST.replEl = openModal({ title: 'Remplacement', cls: 'xl', body: '' }); replRender(); };
 function replSync() {
   const el = ST.replEl, Q = ST.repl; if (!el || !$('.repl-form', el)) return;
   Q.ownerId = $('#rp_o', el).value; Q.from = $('#rp_f', el).value; Q.to = $('#rp_t', el).value; Q.motif = $('#rp_m', el).value;
@@ -3139,7 +3140,8 @@ const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q
 ACT.replRun = () => {
   replSync(); const Q = ST.repl, sp = replSpec();
   if (!sp.ownerId) return toast('Choisis la personne absente');
-  if (!sp.from || !sp.to || sp.to < sp.from) return toast('Période invalide');
+  if (!sp.from || !sp.to) return toast('Renseigne les dates « Du » et « Au »');
+  if (sp.to < sp.from) return toast('La date de fin est avant la date de début');
   if (!sp.groups.length) return toast('Choisis au moins un·e remplaçant·e');
   Q.res = { spec: sp, plan: PT.planReplacement(S_(), sp) };
   replRender(); const b = $('#replres', ST.replEl); b && b.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
