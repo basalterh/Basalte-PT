@@ -3096,20 +3096,28 @@ function rcTip(kind, id) {
 /* ═══ Remplacement : une absence, plusieurs remplaçants selon les pôles et les jours ═══ */
 const ABS_MOTIFS = [['cp', 'Congés payés (comptés comme des heures faites)'], ['injust', 'Absence non justifiée (heures dues à l\'entreprise)'], ['autre', 'Autre : maladie… (neutre : ni heures dues ni heures en plus)'], ['none', 'Ne pas enregistrer d\'absence']];
 const absLabel = k => ({ cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre absence' })[k] || '';
-ST.repl = { ownerId: '', from: PT.today(), to: PT.addDays(PT.today(), 34), motif: 'cp', groups: [{ coverId: '', poles: [], days: 'all' }], res: null };
+ST.repl = { ownerId: '', from: PT.today(), to: PT.addDays(PT.today(), 34), motif: 'cp', abs: '', groups: [{ coverId: '', poles: [], days: 'all' }], res: null };
 ACT.openRepl = () => { V.menu = false; render(); ST.repl.res = null; ST.replEl = openModal({ title: 'Remplacement', cls: 'xl', body: '' }); replRender(); };
 function replSync() {
   const el = ST.replEl, Q = ST.repl; if (!el || !$('.repl-form', el)) return;
   Q.ownerId = $('#rp_o', el).value; Q.from = $('#rp_f', el).value; Q.to = $('#rp_t', el).value; Q.motif = $('#rp_m', el).value;
   $$('[data-rg]', el).forEach(r => { const g = Q.groups[+r.dataset.rg]; g.coverId = $('.c', r).value; g.days = $('.d', r).value; g.poles = $$('.pl:checked', r).map(x => x.value); });
 }
+// Absences déjà enregistrées dans la fiche (dont congés RH) : en cours, à venir, ou terminées depuis moins de 60 jours
+const replAbsList = id => Object.values(S_().absences || {}).filter(a => a.empId === id && a.from && a.to && a.to >= PT.addDays(PT.today(), -60)).sort((x, y) => x.from.localeCompare(y.from));
+const replAbsKey = a => `${a.from}|${a.to}`;
+const replD = (d, y) => { const x = PT.pdate(d); return `${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 3).toLowerCase()}${y ? ' ' + x.getFullYear() : ''}`; };
+const replAbsLabel = a => { const m = { cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre' }[a.type || 'cp'] || 'Absence', t = PT.today(), st = a.from <= t && a.to >= t ? ' · en cours' : a.to < t ? ' · terminée' : '', sc = a.site ? ` · ${a.site} ${poleLabel(a.pole)}` : '';
+  return `${m} · du ${replD(a.from)} au ${replD(a.to, 1)}${sc}${a.rhId ? ' (RH)' : ''}${st}`; };
+function replPickAbs(Q) { const L = replAbsList(Q.ownerId); const a = L.find(x => x.to >= PT.today()) || null; if (a) { Q.from = a.from; Q.to = a.to; Q.motif = 'none'; Q.abs = replAbsKey(a); } else { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } }
 function replRender() {
   const Q = ST.repl, el = ST.replEl, E = sortedEmps().filter(e => e.active !== false), pick = sel => `<option value="">— choisir —</option>${empOpts(sel, E)}`;
   const own = Q.ownerId ? emp(Q.ownerId) : null, mine = own ? [...new Set((own.memberships || []).map(m => m.pole))] : [];
   const form = `<p class="small muted sim-help">Qui est absent·e, sur quelle période, et <b>qui reprend quoi</b>. Pour chaque remplaçant·e, choisissez les pôles et les jours repris : par exemple <b>Marion : Accueil, week-ends seulement</b>, puis <b>Nicolas : Restauration</b>. Ce qui n'est repris par personne reste « à remplacer ».</p>
     <div class="sc"><div class="sc-h"><span class="sc-n">Absence</span></div>
       <div><label class="f">Absent·e</label><select id="rp_o" data-a="replRe">${pick(Q.ownerId)}</select></div>
-      <div class="sc-dd"><div><label class="f">Du</label><input type="date" id="rp_f" value="${Q.from}"></div><div><label class="f">Au</label><input type="date" id="rp_t" value="${Q.to}"></div></div>
+      ${own ? (() => { const L = replAbsList(own.id); return L.length ? `<div><label class="f">Absence enregistrée dans sa fiche</label><select id="rp_a" data-a="replAbs">${L.map(a => `<option value="${replAbsKey(a)}"${Q.abs === replAbsKey(a) ? ' selected' : ''}>${esc(replAbsLabel(a))}</option>`).join('')}<option value=""${Q.abs ? '' : ' selected'}>Autres dates (saisie manuelle)</option></select>${Q.abs ? '<div class="small muted" style="margin-top:4px">Dates reprises de cette absence : rien n\'est enregistré en double.</div>' : ''}</div>` : `<div class="small muted">Aucune absence enregistrée dans sa fiche : saisis les dates ci-dessous.</div>`; })() : ''}
+      <div class="sc-dd"><div><label class="f">Du</label><input type="date" id="rp_f" value="${Q.from}" data-a="replDt"></div><div><label class="f">Au</label><input type="date" id="rp_t" value="${Q.to}" data-a="replDt"></div></div>
       <div><label class="f">Motif de l'absence</label><select id="rp_m">${optList(ABS_MOTIFS, Q.motif)}</select></div></div>
     ${Q.groups.map((g, i) => `<div class="sc" data-rg="${i}"><div class="sc-h"><span class="sc-n">Remplaçant·e ${i + 1}</span>${Q.groups.length > 1 ? `<button class="btn ghost icon sm" data-a="replRmG" data-i="${i}" aria-label="Supprimer">✕</button>` : ''}</div>
       <div><label class="f">Remplacé·e par</label><select class="c">${pick(g.coverId)}</select></div>
@@ -3120,7 +3128,9 @@ function replRender() {
   setModal(el, { body: `<div class="repl-form">${form}</div><div id="replres">${Q.res ? replResultHtml() : ''}</div>`,
     foot: `<button class="btn" data-a="closeModal">Fermer</button>${Q.res && Q.res.plan.nSlots ? '<button class="btn" data-a="replApply">Enregistrer le remplacement</button>' : ''}<button class="btn pri" data-a="replRun">Calculer</button>` });
 }
-ACT.replRe = () => { replSync(); ST.repl.res = null; replRender(); };
+ACT.replRe = () => { const Q = ST.repl, was = Q.ownerId; replSync(); if (Q.ownerId !== was) replPickAbs(Q); Q.res = null; replRender(); };
+ACT.replAbs = () => { const Q = ST.repl; replSync(); const v = $('#rp_a', ST.replEl).value; Q.abs = v; if (v) { [Q.from, Q.to] = v.split('|'); Q.motif = 'none'; } else if (Q.motif === 'none') Q.motif = 'cp'; Q.res = null; replRender(); };
+ACT.replDt = () => { const Q = ST.repl; replSync(); if (Q.abs && Q.abs !== `${Q.from}|${Q.to}`) { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } Q.res = null; replRender(); };
 ACT.replAddG = () => { replSync(); ST.repl.groups.push({ coverId: '', poles: [], days: 'all' }); ST.repl.res = null; replRender(); };
 ACT.replRmG = d => { replSync(); ST.repl.groups.splice(+d.i, 1); ST.repl.res = null; replRender(); };
 const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q.from, to: Q.to, groups: Q.groups.filter(g => g.coverId).map(g => ({ coverId: g.coverId, poles: g.poles.slice(), days: g.days })), absType: Q.motif === 'none' ? null : Q.motif }; };
