@@ -2257,8 +2257,8 @@ const RH_TABS = [['new', 'Nouvelles personnes'], ['match', 'Rapprochements'], ['
 const rhTabOf = p => p.kind === 'new' ? 'new' : 'match';
 function rhInit(plan) {
   const today = PT.today(); ST.rhSel = {}; ST.rhF = {}; ST.rhPole = {}; ST.rhTab = ST.rhTab || 'new';
-  plan.people.forEach(p => { ST.rhSel['p' + p.r.id] = true; if (p.kind === 'new') ST.rhPole[p.r.id] = rhPoleGuess(p.r); });
-  plan.conges.forEach((x, i) => { ST.rhSel['c' + i] = true; });
+  plan.people.forEach(p => { ST.rhSel['p' + p.r.id] = false; if (p.kind === 'new') ST.rhPole[p.r.id] = rhPoleGuess(p.r); });
+  plan.conges.forEach((x, i) => { ST.rhSel['c' + i] = false; });
 }
 const rhItems = (plan, tab) => tab === 'cg' ? plan.conges.map((x, i) => 'c' + i) : plan.people.filter(p => rhTabOf(p) === tab).map(p => 'p' + p.r.id);
 function rhToggle(key, yes, no) {
@@ -2267,7 +2267,7 @@ function rhToggle(key, yes, no) {
 }
 function rhBodyHtml(plan) {
   const today = PT.today(), tab = ST.rhTab;
-  const diffRows = (id, diffs, off) => diffs.map(d => `<label class="rh-d"><input type="checkbox" data-a="rhFld" data-id="${esc(id)}" data-f="${d.k}"${(ST.rhF[id + '|' + d.k] === false) ? '' : ' checked'}${off ? ' disabled' : ''}><span class="rh-l">${RHF_LABEL[d.k]}</span><span class="rh-v"><span class="muted">${rhVal(d.k, d.pt)}</span> → <b>${rhVal(d.k, d.rh)}</b></span></label>`).join('');
+  const diffRows = (id, diffs, off) => diffs.map(d => `<label class="rh-d"><input type="checkbox" data-a="rhFld" data-id="${esc(id)}" data-f="${d.k}"${ST.rhF[id + '|' + d.k] === true ? ' checked' : ''}><span class="rh-l">${RHF_LABEL[d.k]}</span><span class="rh-v"><span class="muted">${rhVal(d.k, d.pt)}</span> → <b>${rhVal(d.k, d.rh)}</b></span></label>`).join('');
   const poleSel = (id, g) => `<select data-a="rhPole" data-id="${esc(id)}">${PT.POLES.map(p => `<option value="${p}"${p === g ? ' selected' : ''}>${esc(poleLabel(p))}</option>`).join('')}</select>`;
   const counts = Object.fromEntries(RH_TABS.map(([t]) => { const k = rhItems(plan, t); return [t, [k.filter(x => ST.rhSel[x]).length, k.length]]; }));
   const tabs = `<div class="seg2 rh-tabs">${RH_TABS.map(([t, l]) => `<button data-a="rhTab" data-t="${t}" class="${t === tab ? 'on' : ''}">${l}<span class="rh-n">${counts[t][0]}/${counts[t][1]}</span></button>`).join('')}</div>`;
@@ -2313,9 +2313,15 @@ ACT.openRh = async () => {
   rhRender();
 };
 ACT.rhTab = d => { ST.rhTab = d.t; rhRender(); };
-ACT.rhSet = d => { ST.rhSel[d.k] = d.on === '1'; rhRender(); };
-ACT.rhAll = d => { rhItems(ST.rhPlan, ST.rhTab).forEach(k => { ST.rhSel[k] = d.on === '1'; }); rhRender(); };
-ACT.rhFld = (d, t) => { ST.rhF[d.id + '|' + d.f] = t.checked; };
+// Sélection : rien n'est coché au départ ; cocher un champ sélectionne la personne ; « Synchroniser » coche tous ses champs
+const rhSelect = (key, on) => {
+  ST.rhSel[key] = on;
+  const p = ST.rhPlan.people.find(x => 'p' + x.r.id === key);
+  if (p) p.diffs.forEach(d => { ST.rhF[p.r.id + '|' + d.k] = on; });
+};
+ACT.rhSet = d => { rhSelect(d.k, d.on === '1'); rhRender(); };
+ACT.rhAll = d => { rhItems(ST.rhPlan, ST.rhTab).forEach(k => rhSelect(k, d.on === '1')); rhRender(); };
+ACT.rhFld = (d, t) => { ST.rhF[d.id + '|' + d.f] = t.checked; if (t.checked) ST.rhSel['p' + d.id] = true; rhRender(); };
 ACT.rhPole = (d, t) => { ST.rhPole[d.id] = t.value; };
 ACT.rhApply = () => {
   const el = ST.rhEl, S = S_(), plan = ST.rhPlan, R = S_RH, map = {}; let nP = 0, nC = 0, nW = 0; const wl = [], op = {};
@@ -2331,7 +2337,7 @@ ACT.rhApply = () => {
         map[r.id] = id; nP++; return;
       }
       const prev = S.employees[p.pe.id], cur = { ...prev }; cur.rhId = r.id;
-      p.diffs.forEach(d => { if (ST.rhF[r.id + '|' + d.k] !== false) cur[d.k] = f[d.k]; });
+      p.diffs.forEach(d => { if (ST.rhF[r.id + '|' + d.k] === true) cur[d.k] = f[d.k]; });
       tx.put('employees', p.pe.id, cur); map[r.id] = p.pe.id; nP++;
       const w = PT.weekendRefillContract(S, tx, p.pe.id, prev.contractFrom || null, prev.contractTo || null, cur.contractFrom || null, cur.contractTo || null);
       if (w) { nW += w; wl.push(`${cur.prenom} ${cur.nom} (${w})`); }
