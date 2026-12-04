@@ -786,12 +786,16 @@ const monthsOf = (from, to) => { const out = []; let d = pdate(from.slice(0, 7) 
 const daysBetween = (a, b) => Math.round((pdate(b) - pdate(a)) / 86400000) + 1;
 // Rapport mois par mois : seules les périodes couvrant des mois ENTIERS comptent ; mois partiel de contrat (entrée / sortie en cours de mois) = seuil au prorata des jours
 // Congés : chaque jour (lundi→samedi) couvert par une absence vaut heures/semaine ÷ 6, dans le contrat
+// Motifs d'absence : 'cp' (congés payés, défaut) = heures faites ; 'injust' (non justifiée) = ni crédit ni réduction du contrat ; 'autre' (maladie…) = neutre : le contrat baisse du même nombre d'heures
+const absKind = a => (a && a.type) || 'cp';
 function leaveMins(S, empId, from, to) {
-  const emp = S.employees[empId], per = Math.round(thresholdMins(S, emp) / 6), days = new Set();
-  (idx(S).absByEmp[empId] || []).forEach(a => rangeDays(a.from < from ? from : a.from, a.to > to ? to : a.to).forEach(d => {
-    if (dow(d) < 6 && (!emp || !emp.contractFrom || d >= emp.contractFrom) && (!emp || !emp.contractTo || d <= emp.contractTo)) days.add(d);
-  }));
-  return { days: days.size, mins: days.size * per };
+  const emp = S.employees[empId], per = Math.round(thresholdMins(S, emp) / 6), days = new Set(), neu = new Set();
+  (idx(S).absByEmp[empId] || []).forEach(a => { const k = absKind(a); if (k === 'injust') return;
+    rangeDays(a.from < from ? from : a.from, a.to > to ? to : a.to).forEach(d => {
+      if (dow(d) < 6 && (!emp || !emp.contractFrom || d >= emp.contractFrom) && (!emp || !emp.contractTo || d <= emp.contractTo)) (k === 'cp' ? days : neu).add(d);
+    }); });
+  neu.forEach(d => { if (days.has(d)) neu.delete(d); });
+  return { days: days.size, mins: days.size * per, neutralDays: neu.size, neutralMins: neu.size * per };
 }
 // créneaux prévus pendant un congé (non remplacés) : comptés par le crédit congé, pas deux fois
 function absentOwn(S, empId, from, to) {
@@ -805,7 +809,7 @@ function monthlyReport(S, empId, from, to) {
     if (from > m.from || to < m.to) return { ...m, skipped: true };
     const es = emp && emp.contractFrom && emp.contractFrom > m.from ? emp.contractFrom : m.from, ee = emp && emp.contractTo && emp.contractTo < m.to ? emp.contractTo : m.to;
     if (es > ee) return { ...m, skipped: true, none: true };
-    const f = daysBetween(es, ee) / daysBetween(m.from, m.to), seuil = Math.round(full * f), h = hours(S, empId, m.from, m.to), lv = leaveMins(S, empId, m.from, m.to), worked = h.total - absentOwn(S, empId, m.from, m.to) + lv.mins;
+    const f = daysBetween(es, ee) / daysBetween(m.from, m.to), lv = leaveMins(S, empId, m.from, m.to), seuil = Math.max(0, Math.round(full * f) - lv.neutralMins), h = hours(S, empId, m.from, m.to), worked = h.total - absentOwn(S, empId, m.from, m.to) + lv.mins;
     return { ...m, worked, leave: lv.mins, leaveDays: lv.days, seuil, prorata: f < 1 ? f : null, over: Math.max(0, worked - seuil) };
   });
 }
@@ -820,17 +824,18 @@ function calcPeriod(S, empId, from, to, basis) {
     if (basis === 'month') monthsOf(from, to).forEach(m => { const x = m.from < a ? a : m.from, y = m.to > b ? b : m.to; if (x <= y) contrat += monthMins(S, emp) * daysBetween(x, y) / daysBetween(m.from, m.to); });
     else contrat = thresholdMins(S, emp) * daysBetween(a, b) / 7;
   }
-  contrat = Math.round(contrat);
-  const h = hours(S, empId, from, to), lv = leaveMins(S, empId, from, to), abs = absentOwn(S, empId, from, to);
+  const lv = leaveMins(S, empId, from, to);
+  contrat = Math.max(0, Math.round(contrat) - lv.neutralMins);
+  const h = hours(S, empId, from, to), abs = absentOwn(S, empId, from, to);
   const reelles = h.total - abs + lv.mins, rendre = h.dues || 0, sup = Math.max(0, reelles - contrat), manque = Math.max(0, contrat - reelles), dues = manque + rendre;
   return { contrat, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, manque, dues, sup, total: sup - dues };
 }
 // Rapport semaine par semaine : travaillées, seuil, heures supp
 function weeklyReport(S, empId, from, to) {
   const emp = S.employees[empId];
-  const seuil = thresholdMins(S, emp);
+  const seuil0 = thresholdMins(S, emp);
   return weeksIn(from, to).map(w => {
-    const h = hours(S, empId, w, addDays(w, 6)), lv = leaveMins(S, empId, w, addDays(w, 6)), worked = h.total - absentOwn(S, empId, w, addDays(w, 6)) + lv.mins;
+    const h = hours(S, empId, w, addDays(w, 6)), lv = leaveMins(S, empId, w, addDays(w, 6)), worked = h.total - absentOwn(S, empId, w, addDays(w, 6)) + lv.mins, seuil = Math.max(0, seuil0 - lv.neutralMins);
     return { week: w, worked, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, seuil, over: Math.max(0, worked - seuil), under: Math.max(0, seuil - worked) };
   });
 }
@@ -949,6 +954,57 @@ function simulate(S, steps, opts = {}) {
     })
   }));
   return { state: sim, ops, table, notes, weeks, involved, from, to };
+}
+
+
+/* ── 1.12b Remplacement en masse : une personne absente, plusieurs remplaçants selon les pôles / jours ── */
+// spec : { ownerId, from, to, groups: [{ coverId, poles: [] (vide = tous), days: 'all'|'we'|'wd' }], absType: null|'cp'|'injust'|'autre' }
+// Un créneau est repris par le premier groupe qui le concerne ; les créneaux déjà remplacés ne sont pas touchés.
+const REPL_DAYS = { all: () => true, we: d => dow(d) >= 5, wd: d => dow(d) < 5 };
+function replSlots(S, spec) {
+  const matched = [], rest = []; let already = 0;
+  rangeDays(spec.from, spec.to).forEach(date => occurrences(S, spec.ownerId, date).forEach(o => {
+    if (o.cover) { already++; return; }
+    const gi = spec.groups.findIndex(g => g.coverId && g.coverId !== spec.ownerId && (!g.poles || !g.poles.length || g.poles.includes(o.pole)) && (REPL_DAYS[g.days || 'all'] || REPL_DAYS.all)(date));
+    (gi >= 0 ? matched.push({ o, gi }) : rest.push(o));
+  }));
+  return { matched, rest, already };
+}
+// Aperçu : rien n'est enregistré. Renvoie les totaux par remplaçant, les conflits d'horaire et ce qui reste sans remplaçant.
+function planReplacement(S, spec) {
+  const sim = JSON.parse(JSON.stringify({ ...S, _ix: undefined })); sim._rev = (S._rev || 0) + 1;
+  const tx = makeTx(sim, null, null), r = replSlots(S, spec), notes = [], by = {};
+  r.matched.forEach(({ o, gi }) => {
+    const cid = spec.groups[gi].coverId;
+    const conf = conflictsFor(sim, cid, o.date, o.start, o.end);
+    if (conf.length) notes.push({ kind: 'conflict', date: o.date, cover: cid, slot: o, conflicts: conf });
+    if (!inContract(sim, cid, o.date)) notes.push({ kind: 'contract', date: o.date, cover: cid, slot: o });
+    setCover(tx, sim, o, cid, false);
+    const b = (by[cid] ||= { coverId: cid, n: 0, mins: 0, poles: {} });
+    b.n++; b.mins += o.mins; b.poles[o.pole] = (b.poles[o.pole] || 0) + o.mins;
+  });
+  return { ...r, notes, by: Object.values(by), restMins: r.rest.reduce((s, o) => s + o.mins, 0), nSlots: r.matched.length, mins: r.matched.reduce((s, x) => s + x.o.mins, 0) };
+}
+function applyReplacement(tx, S, spec) {
+  const r = replSlots(S, spec); let n = 0;
+  if (spec.absType) tx.put('absences', uid('a'), { empId: spec.ownerId, from: spec.from, to: spec.to, site: null, pole: null, type: spec.absType });
+  r.matched.forEach(({ o, gi }) => { setCover(tx, S, o, spec.groups[gi].coverId, false); n++; });
+  tx.log(`Remplacement de ${nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} : ${n} créneau(x) repris${spec.absType ? ' · absence enregistrée' : ''}`);
+  return { n, rest: r.rest.length };
+}
+// Heures supplémentaires de remplacement à déclarer : toutes les heures reprises à quelqu'un d'autre (hors échanges),
+// quel que soit le mois ou l'annualisation du contrat — elles s'ajoutent au planning habituel de la personne
+function replacementReport(S, from, to) {
+  const by = {};
+  Object.values(S.covers).forEach(c => {
+    if (c.exchangeId || c.coverId === c.empId || c.date < from || c.date > to || !S.employees[c.coverId]) return;
+    const a = absenceOn(S, c.empId, c.date, c.site, c.pole), m = dur(c.start, c.end);
+    const e = (by[c.coverId] ||= { empId: c.coverId, mins: 0, rows: [], owners: {} });
+    e.mins += m; e.owners[c.empId] = (e.owners[c.empId] || 0) + m;
+    e.rows.push({ id: c.id, date: c.date, start: c.start, end: c.end, mins: m, site: c.site, pole: c.pole, ownerId: c.empId, absType: a ? absKind(a) : null });
+  });
+  Object.values(by).forEach(e => e.rows.sort((x, y) => x.date.localeCompare(y.date) || x.start.localeCompare(y.start)));
+  return Object.values(by).sort((a, b) => nameOf(S, a.empId).localeCompare(nameOf(S, b.empId)));
 }
 
 // Proposer des créneaux de récupération : retire `mins` minutes des prochains créneaux de la personne
@@ -1101,7 +1157,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, absKind, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -1517,7 +1573,7 @@ ACT.vmPick = d => {
 ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; V.fp = false; render(); };
 function menuHtml() {
   const it = (a, i, l) => `<button data-a="${a}"><span>${i}</span>${l}</button>`;
-  return `<div class="menu">${it('openRh', '🔗', 'Synchroniser avec RH')}${it('openChange', '📅', 'Nouveau planning à une date')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
+  return `<div class="menu">${it('openRh', '🔗', 'Synchroniser avec RH')}${it('openChange', '📅', 'Nouveau planning à une date')}${it('openRepl', '🔄', 'Remplacement')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
     ${it('openHistory', '🕘', 'Historique des modifications')}${it('openBackup', '💾', 'Sauvegarder / restaurer')}${it('openSettings', '⚙', 'Réglages')}
     ${Store.mode === 'online' ? '<hr>' + it('logout', '⏏', 'Déconnexion') : ''}</div>`;
 }
@@ -1945,7 +2001,7 @@ function empSync() {
   $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.poste = pl[2] || null; s.day = +$('.sh-d', r).value;
     s.start = $('.sh-a', r).value; s.end = $('.sh-b', r).value; s.cycle = $('.sh-c', r).value; s.from = $('.sh-f', r).value || null; s.to = $('.sh-t', r).value || null; });
   $$('[data-ab]', el).forEach(r => { const a = D.absences[+r.dataset.ab]; a.from = $('.ab-f', r).value; a.to = $('.ab-t', r).value;
-    const sc = $('.ab-s', r).value; a.site = sc ? sc.split('|')[0] : null; a.pole = sc ? sc.split('|')[1] : null; });
+    const sc = $('.ab-s', r).value; a.site = sc ? sc.split('|')[0] : null; a.pole = sc ? sc.split('|')[1] : null; const ty = $('.ab-y', r); if (ty) a.type = ty.value; });
 }
 function empRender() {
   const D = ST.emp, el = ST.empEl, tab = ST.empTab || 'id';
@@ -2000,7 +2056,8 @@ function empRender() {
   else body = `<p class="small muted" style="margin-bottom:10px">Congés, arrêts, absences. Les créneaux concernés passent « à remplacer ». Tu peux limiter l'absence à un site ou un pôle.</p>
     ${D.absences.map((a, i) => `<div class="gr" data-ab="${i}" style="--cols:1fr 1fr 1.4fr 28px"><input type="date" class="ab-f" value="${a.from || ''}"><input type="date" class="ab-t" value="${a.to || ''}">
       <select class="ab-s"><option value="">Partout</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <button class="x" data-a="empRmAb" data-i="${i}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune absence enregistrée.</div>'}
+      <button class="x" data-a="empRmAb" data-i="${i}">✕</button>
+      <select class="ab-y" style="grid-column:1/-1">${[['cp', 'Congés payés'], ['injust', 'Absence non justifiée'], ['autre', 'Autre (maladie…)']].map(([v, l]) => `<option value="${v}"${(a.type || 'cp') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune absence enregistrée.</div>'}
     <button class="btn sm" data-a="empAddAb">+ Ajouter une absence</button>`;
   setModal(el, { title: D.id ? esc(full(D)) || 'Fiche' : 'Nouvelle fiche',
     body: `<div class="tabs">${tabs.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-a="empTab" data-t="${k}">${l}</button>`).join('')}</div>${body}`,
@@ -2046,7 +2103,7 @@ ACT.empSave = () => {
     });
     const keepA = new Set(D.absences.filter(a => a.id).map(a => a.id));
     Object.values(S.absences).filter(a => a.empId === id && !keepA.has(a.id)).forEach(a => tx.del('absences', a.id));
-    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null }));
+    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null, ...(a.type && a.type !== 'cp' ? { type: a.type } : {}) }));
     if (old) nW = PT.weekendRefillContract(S, tx, id, old.contractFrom || null, old.contractTo || null, D.contractFrom || null, D.contractTo || null);
     if (nW) { op.undo = `Fiche de ${D.prenom} ${D.nom} : contrat prolongé, ${nW} week-end(s) ajouté(s) selon la rotation`; tx.log(`Contrat prolongé : ${nW} week-end(s) ajouté(s) pour ${D.prenom} ${D.nom}`); }
     tx.log(`${D.id ? 'Fiche modifiée' : 'Fiche créée'} : ${D.nom} ${D.prenom}`);
@@ -2422,22 +2479,22 @@ const rcCls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 function rcLabel() {
   const R = ST.rc, a = PT.pdate(R.from), b = PT.pdate(R.to), dm = x => x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   if (R.preset === 'week') return `${dm(a)} – ${dm(b)} ${b.getFullYear()}`;
-  if (R.preset === 'month') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
+  if (R.preset === 'month' || R.preset === 'repl') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
   return `${a.getFullYear()}`;
 }
 function rcHead() {
-  const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso']];
+  const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso'], ['repl', 'Remplac.']], pc = R.preset === 'repl' ? 'month' : R.preset;
   const pick = R.preset === 'custom'
     ? `<input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">`
-    : `<div class="datenav rcn ${R.preset}"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>
-      <button class="btn icon today" data-a="rcNav" data-n="0" title="${R.preset === 'week' ? 'Cette semaine' : R.preset === 'month' ? 'Ce mois' : 'Cette année'}" aria-label="Revenir à aujourd'hui">${ICON_TODAY}</button>`;
+    : `<div class="datenav rcn ${pc}"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>
+      <button class="btn icon today" data-a="rcNav" data-n="0" title="${pc === 'week' ? 'Cette semaine' : pc === 'month' ? 'Ce mois' : 'Cette année'}" aria-label="Revenir à aujourd'hui">${ICON_TODAY}</button>`;
   return `<div class="rchead"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
-      <div class="rcbar">${pick}<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div></div>`;
+      <div class="rcbar">${pick}<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button>${R.preset === 'repl' ? '<button class="btn sm" data-a="replPdf">PDF</button>' : '<button class="btn sm" data-a="openPrint" data-t="recap">PDF</button>'}</div></div>`;
 }
 ACT.rcNav = d => {
   const R = ST.rc, n = +d.n, a = PT.pdate(n === 0 ? PT.today() : R.from);
   if (R.preset === 'week') { R.from = n === 0 ? PT.mondayOf(PT.today()) : PT.addDays(R.from, 7 * n); R.to = PT.addDays(R.from, 6); }
-  else if (R.preset === 'month') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
+  else if (R.preset === 'month' || R.preset === 'repl') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
   else if (R.preset === 'year') { R.from = `${a.getFullYear() + n}-01-01`; R.to = `${a.getFullYear() + n}-12-31`; }
   render();
 };
@@ -2450,6 +2507,7 @@ const rcNote = () => `<div class="small muted" style="margin-top:10px;line-heigh
 function recapHtml() {
   const R = ST.rc;
   if (R.preset === 'year') return yearHtml();
+  if (R.preset === 'repl') return replHtml();
   const rows = rcRows(), tot = rcSum(rows);
   return `<div class="pad">${rcHead()}
     ${rcBasis() === 'month' ? rcBanner(rows.map(r => r.e.id)) : ''}
@@ -2490,7 +2548,7 @@ ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(R.from || V.date || PT.today()), p = d.p; R.preset = p;
   if (p === 'week') { R.from = PT.mondayOf(PT.dstr(x)); R.to = PT.addDays(R.from, 6); }
-  if (p === 'month') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
+  if (p === 'month' || p === 'repl') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
   if (p === 'year') { R.from = `${x.getFullYear()}-01-01`; R.to = `${x.getFullYear()}-12-31`; }
   render();
 };
@@ -2498,7 +2556,8 @@ ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.r
 ACT.rcCsv = () => {
   const f = n => (n / 60).toFixed(2).replace('.', ','), R = ST.rc;
   let csv;
-  if (R.preset === 'year') { const e = emp(R.empId) || visibleEmps()[0]; let cum = 0; csv = ['Mois;Contrat;Reelles;Ecart;Cumul'].concat(yearMonths(e.id).map(({ m, c }) => { cum += c.total; return [m.ym, f(c.contrat), f(c.reelles), f(c.ecart), f(cum)].join(';'); })).join('\n'); }
+  if (R.preset === 'repl') csv = ['Personne;Date;Debut;Fin;Heures;Salle;Pole;Remplace'].concat(replData().flatMap(e => e.rows.map(r => [full(emp(e.empId)), r.date, r.start, r.end, f(r.mins), r.site, poleLabel(r.pole), full(emp(r.ownerId))].join(';')))).join('\n');
+  else if (R.preset === 'year') { const e = emp(R.empId) || visibleEmps()[0]; let cum = 0; csv = ['Mois;Contrat;Reelles;Ecart;Cumul'].concat(yearMonths(e.id).map(({ m, c }) => { cum += c.total; return [m.ym, f(c.contrat), f(c.reelles), f(c.ecart), f(cum)].join(';'); })).join('\n'); }
   else csv = ['Personne;Contrat;Reelles;Ecart;A rendre;Total'].concat(rcRows().map(r => [full(r.e), f(r.c.contrat), f(r.c.reelles), f(r.c.ecart), f(r.c.rendre), f(r.c.total)].join(';'))).join('\n');
   fileDownload(`recap_${R.from}_${R.to}.csv`, '\ufeff' + csv, 'text/csv');
 };
@@ -2898,6 +2957,112 @@ function rcTip(kind, id) {
   });
   document.addEventListener('scroll', hide, true); document.addEventListener('click', hide, true);
 })();
+
+/* ═══ Remplacement : une absence, plusieurs remplaçants selon les pôles et les jours ═══ */
+const ABS_MOTIFS = [['cp', 'Congés payés (comptés comme des heures faites)'], ['injust', 'Absence non justifiée (heures dues à l\'entreprise)'], ['autre', 'Autre : maladie… (neutre : ni heures dues ni heures en plus)'], ['none', 'Ne pas enregistrer d\'absence']];
+const absLabel = k => ({ cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre absence' })[k] || '';
+ST.repl = { ownerId: '', from: PT.today(), to: PT.addDays(PT.today(), 34), motif: 'cp', groups: [{ coverId: '', poles: [], days: 'all' }], res: null };
+ACT.openRepl = () => { V.menu = false; render(); ST.repl.res = null; ST.replEl = openModal({ title: 'Remplacement', cls: 'xl', body: '' }); replRender(); };
+function replSync() {
+  const el = ST.replEl, Q = ST.repl; if (!el || !$('.repl-form', el)) return;
+  Q.ownerId = $('#rp_o', el).value; Q.from = $('#rp_f', el).value; Q.to = $('#rp_t', el).value; Q.motif = $('#rp_m', el).value;
+  $$('[data-rg]', el).forEach(r => { const g = Q.groups[+r.dataset.rg]; g.coverId = $('.c', r).value; g.days = $('.d', r).value; g.poles = $$('.pl:checked', r).map(x => x.value); });
+}
+function replRender() {
+  const Q = ST.repl, el = ST.replEl, E = sortedEmps().filter(e => e.active !== false), pick = sel => `<option value="">— choisir —</option>${empOpts(sel, E)}`;
+  const own = Q.ownerId ? emp(Q.ownerId) : null, mine = own ? [...new Set((own.memberships || []).map(m => m.pole))] : [];
+  const form = `<p class="small muted sim-help">Qui est absent·e, sur quelle période, et <b>qui reprend quoi</b>. Pour chaque remplaçant·e, choisissez les pôles et les jours repris : par exemple <b>Marion : Accueil, week-ends seulement</b>, puis <b>Nicolas : Restauration</b>. Ce qui n'est repris par personne reste « à remplacer ».</p>
+    <div class="sc"><div class="sc-h"><span class="sc-n">Absence</span></div>
+      <div><label class="f">Absent·e</label><select id="rp_o" data-a="replRe">${pick(Q.ownerId)}</select></div>
+      <div class="sc-dd"><div><label class="f">Du</label><input type="date" id="rp_f" value="${Q.from}"></div><div><label class="f">Au</label><input type="date" id="rp_t" value="${Q.to}"></div></div>
+      <div><label class="f">Motif de l'absence</label><select id="rp_m">${optList(ABS_MOTIFS, Q.motif)}</select></div></div>
+    ${Q.groups.map((g, i) => `<div class="sc" data-rg="${i}"><div class="sc-h"><span class="sc-n">Remplaçant·e ${i + 1}</span>${Q.groups.length > 1 ? `<button class="btn ghost icon sm" data-a="replRmG" data-i="${i}" aria-label="Supprimer">✕</button>` : ''}</div>
+      <div><label class="f">Remplacé·e par</label><select class="c">${pick(g.coverId)}</select></div>
+      <div><label class="f">Pôles repris <span class="muted">(aucun coché = tous les pôles${mine.length ? ' · ' + esc(own.prenom) + ' travaille en ' + mine.map(poleLabel).join(', ') : ''})</span></label>
+        <div class="row wrap" style="gap:6px 14px">${PT.POLES.map(p => `<label class="sc-ck"><input type="checkbox" class="pl" value="${p}"${g.poles.includes(p) ? ' checked' : ''}><span>${esc(poleLabel(p))}</span></label>`).join('')}</div></div>
+      <div><label class="f">Jours repris</label><select class="d">${optList([['all', 'Tous les jours'], ['we', 'Week-ends seulement (samedi, dimanche)'], ['wd', 'Semaine seulement (lundi → vendredi)']], g.days)}</select></div></div>`).join('')}
+    <button class="btn" data-a="replAddG">+ Ajouter un·e remplaçant·e</button>`;
+  setModal(el, { body: `<div class="repl-form">${form}</div><div id="replres">${Q.res ? replResultHtml() : ''}</div>`,
+    foot: `<button class="btn" data-a="closeModal">Fermer</button>${Q.res && Q.res.plan.nSlots ? '<button class="btn" data-a="replApply">Enregistrer le remplacement</button>' : ''}<button class="btn pri" data-a="replRun">Calculer</button>` });
+}
+ACT.replRe = () => { replSync(); ST.repl.res = null; replRender(); };
+ACT.replAddG = () => { replSync(); ST.repl.groups.push({ coverId: '', poles: [], days: 'all' }); ST.repl.res = null; replRender(); };
+ACT.replRmG = d => { replSync(); ST.repl.groups.splice(+d.i, 1); ST.repl.res = null; replRender(); };
+const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q.from, to: Q.to, groups: Q.groups.filter(g => g.coverId).map(g => ({ coverId: g.coverId, poles: g.poles.slice(), days: g.days })), absType: Q.motif === 'none' ? null : Q.motif }; };
+ACT.replRun = () => {
+  replSync(); const Q = ST.repl, sp = replSpec();
+  if (!sp.ownerId) return toast('Choisis la personne absente');
+  if (!sp.from || !sp.to || sp.to < sp.from) return toast('Période invalide');
+  if (!sp.groups.length) return toast('Choisis au moins un·e remplaçant·e');
+  Q.res = { spec: sp, plan: PT.planReplacement(S_(), sp) };
+  replRender(); const b = $('#replres', ST.replEl); b && b.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+};
+function replResultHtml() {
+  const { spec, plan: p } = ST.repl.res, S = S_(), own = emp(spec.ownerId);
+  const nm = id => esc(full(emp(id))), conf = p.notes.filter(n => n.kind === 'conflict'), outc = p.notes.filter(n => n.kind === 'contract');
+  const dts = a => [...new Set(a.map(n => n.date))].slice(0, 8).map(fmtDate).join(', ') + (new Set(a.map(n => n.date)).size > 8 ? '…' : '');
+  const tbl = p.by.length ? `<table class="tbl"><thead><tr><th>Remplaçant·e</th><th class="num">Créneaux</th><th class="num">Heures reprises</th></tr></thead><tbody>${p.by.map(b => `<tr><td><b>${nm(b.coverId)}</b><div class="tiny muted">${Object.entries(b.poles).map(([pl, m]) => esc(poleLabel(pl)) + ' ' + PT.fmtH(m)).join(' · ')}</div></td><td class="num">${b.n}</td><td class="num"><b>${PT.fmtH(b.mins)}</b></td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td class="num">${p.nSlots}</td><td class="num"><b>${PT.fmtH(p.mins)}</b></td></tr></tbody></table>` : '<div class="muted small">Aucun créneau de cette personne ne correspond aux pôles / jours choisis sur cette période.</div>';
+  return `<div class="sc" style="margin-top:14px"><div class="sc-h"><span class="sc-n">Résultat · ${nm(spec.ownerId)} du ${fmtDate(spec.from)} au ${fmtDate(spec.to)}</span></div>
+    <div class="info-box" style="margin:0">Toutes les heures reprises sont des <b>heures supplémentaires à déclarer</b> pour le remplaçant (en plus de son planning habituel). Elles apparaîtront dans Récap → Remplac.</div>
+    ${tbl}
+    ${p.rest.length ? `<div class="warn-box" style="margin:0">${p.rest.length} créneau(x) de ${esc(own.prenom)} (${PT.fmtH(p.restMins)}) ne sont repris par personne et resteront « à remplacer » : ${dts(p.rest.map(o => ({ date: o.date })))}.</div>` : ''}
+    ${p.already ? `<div class="small muted">${p.already} créneau(x) étaient déjà remplacés : ils ne sont pas modifiés.</div>` : ''}
+    ${conf.length ? `<div class="warn-box" style="margin:0">⚠ ${conf.length} conflit(s) d'horaire : le·la remplaçant·e travaille déjà à ce moment-là (${[...new Set(conf.map(n => full(emp(n.cover))))].join(', ')}) : ${dts(conf)}.</div>` : ''}
+    ${outc.length ? `<div class="warn-box" style="margin:0">⚠ ${outc.length} créneau(x) confiés à quelqu'un <b>hors contrat</b> ce jour-là : ${dts(outc)}.</div>` : ''}
+    <div class="small muted">${spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
+}
+ACT.replApply = async () => {
+  const R = ST.repl.res; if (!R) return; const { spec, plan: p } = R, S = S_();
+  const lines = p.by.map(b => `<li><b>${esc(full(emp(b.coverId)))}</b> : ${b.n} créneau(x), ${PT.fmtH(b.mins)} d'heures supplémentaires</li>`).join('');
+  const msg = `Enregistrer ce remplacement dans le vrai planning ?<ul style="margin:8px 0 8px 18px">${lines}</ul>`
+    + `<p class="small">${spec.absType ? `L'absence de <b>${esc(full(emp(spec.ownerId)))}</b> du ${fmtDate(spec.from)} au ${fmtDate(spec.to)} sera enregistrée (${absLabel(spec.absType)}).` : 'Aucune absence ne sera enregistrée.'} Les créneaux repris passent chez les remplaçants. ${p.rest.length ? `${p.rest.length} créneau(x) resteront « à remplacer ». ` : ''}${p.notes.length ? `<b>${p.notes.length} conflit(s) d'horaire</b> subsistent. ` : ''}Vous pourrez tout annuler avec « Annuler cette opération ».</p>`;
+  if (!(await confirmBox(msg, 'Enregistrer', false))) return;
+  let r;
+  Store.run((tx, SS) => { r = PT.applyReplacement(tx, SS, spec); }, { undo: `Remplacement de ${PT.nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} (${p.nSlots} créneaux)` });
+  ST.replEl.remove(); toast(`${r.n} créneau(x) repris${r.rest ? ' · ' + r.rest + ' sans remplaçant' : ''}`, 4500); render();
+};
+
+/* ── Récap → Remplacements : heures supplémentaires à déclarer, par mois civil ── */
+function replData() { const R = ST.rc; return PT.replacementReport(S_(), R.from, R.to).filter(e => !V.empId || e.empId === V.empId); }
+function replHtml() {
+  const R = ST.rc, data = replData(), tot = data.reduce((s, e) => s + e.mins, 0);
+  return `<div class="pad">${rcHead()}
+    <div class="row wrap" style="margin-bottom:12px"><button class="btn pri" data-a="openRepl">+ Nouveau remplacement</button><span class="chip ${tot ? 'warn' : ''}">À déclarer en ${PT.MONTHS[PT.pdate(R.from).getMonth()].toLowerCase()} : ${PT.fmtH(tot)}</span></div>
+    ${data.map(e => { const p = emp(e.empId); return `<div class="card" style="padding:0;overflow:auto;margin-bottom:12px">
+      <div class="row wrap" style="padding:12px 14px;gap:10px"><span class="dot" style="background:${p.color}"></span><b class="grow">${esc(full(p))}</b><span class="chip warn">${PT.fmtH(e.mins)} sup. à déclarer</span></div>
+      <div class="small muted" style="padding:0 14px 8px">${Object.entries(e.owners).map(([id, m]) => `pour ${esc(full(emp(id) || { nom: '?', prenom: '' }))} : ${PT.fmtH(m)}`).join(' · ')}</div>
+      <table class="tbl rctbl"><thead><tr><th>Jour</th><th>Horaires</th><th>Lieu</th><th>Remplace</th><th class="num">Durée</th></tr></thead><tbody>
+      ${e.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${r.start}–${r.end}</td><td>${esc(placeLabel(r.site, r.pole))}</td><td>${esc(short(emp(r.ownerId) || { nom: '?', prenom: '' }))}${r.absType ? ` <span class="muted small">(${absLabel(r.absType).toLowerCase()})</span>` : ''}</td><td class="num"><b>${PT.fmtH(r.mins)}</b></td></tr>`).join('')}
+      <tr><td colspan="4"><b>Total ${PT.MONTHS[PT.pdate(R.from).getMonth()].toLowerCase()}</b></td><td class="num"><b>${PT.fmtH(e.mins)}</b></td></tr></tbody></table></div>`; }).join('') || '<div class="empty">Aucun remplacement sur ce mois.</div>'}
+    <div class="small muted" style="line-height:1.5"><p>Chaque heure reprise à quelqu'un d'autre est comptée comme <b>heure supplémentaire à déclarer</b>, quel que soit le mois et sans tenir compte de l'annualisation : ces heures s'ajoutent au planning habituel de la personne. Les échanges de shifts ne sont pas comptés ici.</p></div></div>`;
+}
+ACT.replPdf = async () => {
+  const R = ST.rc, data = replData();
+  try {
+    const J = await loadJsPdf(), doc = new J({ orientation: 'landscape', unit: 'mm', format: 'a4' }), lab = `${PT.MONTHS[PT.pdate(R.from).getMonth()]} ${PT.pdate(R.from).getFullYear()}`;
+    pdfHead(doc, `Heures supplementaires de remplacement - ${lab}`, 'A declarer au comptable'); let y = 24;
+    const need = h => { if (y + h > 196) { doc.addPage(); y = 14; } };
+    if (!data.length) { doc.setFontSize(11); doc.text('Aucun remplacement sur ce mois.', 10, y + 6); }
+    // récapitulatif
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text('Recapitulatif', 10, y + 4); y += 8;
+    data.forEach(e => { need(7); doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(pdfTxt(full(emp(e.empId))), 12, y + 4); doc.setFont('helvetica', 'bold'); doc.text(pdfTxt(PT.fmtH(e.mins)), 120, y + 4, { align: 'right' }); doc.setDrawColor(210); doc.line(10, y + 6.5, 125, y + 6.5); y += 7; });
+    if (data.length) { need(8); doc.setFont('helvetica', 'bold'); doc.text('Total', 12, y + 5); doc.text(pdfTxt(PT.fmtH(data.reduce((s, e) => s + e.mins, 0))), 120, y + 5, { align: 'right' }); y += 12; }
+    // détail
+    const cols = [['Jour', 58], ['Horaires', 32], ['Lieu', 58], ['Remplace', 90], ['Duree', 39]];
+    data.forEach(e => {
+      need(26); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setFillColor(...hexRgb(emp(e.empId).color)); doc.circle(12, y + 3, 1.6, 'F');
+      doc.text(pdfTxt(`${full(emp(e.empId))} - ${PT.fmtH(e.mins)} supplementaires`), 16, y + 4); y += 7;
+      doc.setFillColor(30, 43, 77); doc.rect(10, y, 277, 7, 'F'); doc.setTextColor(255); doc.setFontSize(9); let x = 10;
+      cols.forEach(([n, w], i) => { doc.text(pdfTxt(n), i === 4 ? x + w - 2 : x + 2, y + 5, { align: i === 4 ? 'right' : 'left' }); x += w; }); y += 7; doc.setTextColor(0);
+      e.rows.forEach(r => { need(7); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); x = 10;
+        [fmtDateLong(r.date), `${r.start} - ${r.end}`, placeLabel(r.site, r.pole), full(emp(r.ownerId)) + (r.absType ? ` (${absLabel(r.absType).toLowerCase()})` : ''), PT.fmtH(r.mins)].forEach((v, i) => { doc.text(pdfTxt(v), i === 4 ? x + cols[i][1] - 2 : x + 2, y + 5, { align: i === 4 ? 'right' : 'left' }); x += cols[i][1]; });
+        doc.setDrawColor(220); doc.line(10, y + 7, 287, y + 7); y += 7; });
+      y += 6;
+    });
+    doc.save(`basalte-pt_heures-sup-remplacements_${R.from.slice(0, 7)}.pdf`);
+  } catch (e) { toast(e.message, 5000); }
+};
 
 /* ═══════════════════════════════════════════════════════════
    8. DÉMARRAGE — connexion, reprise des anciennes données, premier affichage
