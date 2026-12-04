@@ -480,6 +480,9 @@ button[data-a=toggleMenu]{position:relative}.rhdot{position:absolute;top:7px;rig
 .tpi{padding:8px 10px!important;border-radius:8px!important;flex-wrap:wrap} .tpi span{opacity:.85} .tpi small{margin-left:auto;opacity:.65}
 .tpi:hover{background:rgba(255,255,255,.06)!important} .tpi.on{background:rgba(94,234,212,.16)!important;box-shadow:inset 0 0 0 1px rgba(94,234,212,.5)}
 .tpcur{margin-bottom:8px;color:var(--muted,#9aa4b2)}
+.tpacc{border-color:rgba(94,234,212,.35)!important;box-shadow:0 0 0 3px rgba(94,234,212,.08)}
+.tpacc button.has{box-shadow:inset 3px 0 0 var(--accent,#5eead4)} .tpacc button.has b,.tpacc button.tpp-h.has{color:var(--accent,#5eead4)!important}
+.tpacc button.has::after{content:"● sélection";margin-left:auto;font-size:11px;color:var(--accent,#5eead4)}
 </style>
 </head>
 <body>
@@ -2097,9 +2100,9 @@ function empRender() {
     const op = k => !!ST.tplOpen[k], arrow = o => `<i class="tpa">${o ? '▾' : '▸'}</i>`;
     const tplAcc = `<div class="tpacc">${PT.SITES.filter(si => ord.some(t => t.site === si)).map(si => {
       const inSite = ord.filter(t => t.site === si), poles = [...new Set(inSite.map(t => t.pole))];
-      return `<div class="tps"><button class="tps-h" data-a="tplTog" data-k="${si}">${arrow(op(si))}<b>${esc(si)}</b><span class="muted small">${inSite.length} shift${inSite.length > 1 ? 's' : ''}</span></button>
+      return `<div class="tps"><button class="tps-h${curT && curT.site === si ? ' has' : ''}" data-a="tplTog" data-k="${si}">${arrow(op(si))}<b>${esc(si)}</b><span class="muted small">${inSite.length} shift${inSite.length > 1 ? 's' : ''}</span></button>
         <div class="tps-b${op(si) ? '' : ' hide'}">${poles.map(po => { const k = `${si}|${po}`, its = inSite.filter(t => t.pole === po);
-          return `<button class="tpp-h" data-a="tplTog" data-k="${k}">${arrow(op(k))}${esc(poleLabel(po))}<span class="muted small">${its.length}</span></button>
+          return `<button class="tpp-h${curT && `${curT.site}|${curT.pole}` === k ? ' has' : ''}" data-a="tplTog" data-k="${k}">${arrow(op(k))}${esc(poleLabel(po))}<span class="muted small">${its.length}</span></button>
           <div class="tpp-b${op(k) ? '' : ' hide'}">${its.map(t => `<button class="tpi${curT && t.id === curT.id ? ' on' : ''}" data-a="tplSel" data-id="${t.id}"><b>${esc(t.name)}</b><span>${t.start}–${t.end}</span><small>${esc(dl(t))}</small></button>`).join('')}</div>`; }).join('')}</div></div>`; }).join('')}</div>`;
     const selTxt = t => t ? `${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end} · ${esc(dl(t))}` : '';
     const tplBox = `<div class="card tplbox" style="margin-bottom:12px"><b>Ajouter depuis un shift type</b>${tpls.length ? `
@@ -2133,7 +2136,7 @@ ACT.empColor = d => { empSync(); ST.emp.color = d.c; empRender(); };
 ACT.empAddMs = () => { empSync(); ST.emp.memberships.push({ site: 'BE1', pole: 'ACCUEIL', poste: '' }); empRender(); };
 ACT.empRmMs = d => { empSync(); ST.emp.memberships.splice(+d.i, 1); empRender(); };
 ACT.tplTog = (d, t) => { ST.tplOpen = ST.tplOpen || {}; const o = !ST.tplOpen[d.k]; ST.tplOpen[d.k] = o ? 1 : 0; const b = t.nextElementSibling; if (b) b.classList.toggle('hide', !o); const a = t.querySelector('.tpa'); if (a) a.textContent = o ? '▾' : '▸'; };
-ACT.tplSel = (d, t) => { const tp = (S_().settings.templates || {})[d.id]; if (!tp) return; ST.tplSel = tp.id; $$('.tpi', ST.empEl).forEach(x => x.classList.toggle('on', x === t)); $('#tp_t', ST.empEl).value = tp.id; const dl = daysLabel(tp.days).replace(/ /g, ', '); $('#tp_cur', ST.empEl).innerHTML = `Sélection : <b>${esc(placeLabel(tp.site, tp.pole))} — ${esc(tp.name)} ${tp.start}–${tp.end} · ${esc(dl)}</b>`; $$('.tp-d', ST.empEl).forEach(c => { c.checked = !tp.days || !tp.days.length || tp.days.includes(+c.value); }); };
+ACT.tplSel = (d, t) => { const tp = (S_().settings.templates || {})[d.id]; if (!tp) return; ST.tplSel = tp.id; $$('.tpi', ST.empEl).forEach(x => x.classList.toggle('on', x === t)); $$('.tps-h,.tpp-h', ST.empEl).forEach(h => h.classList.toggle('has', h.dataset.k === tp.site || h.dataset.k === `${tp.site}|${tp.pole}`)); $('#tp_t', ST.empEl).value = tp.id; const dl = daysLabel(tp.days).replace(/ /g, ', '); $('#tp_cur', ST.empEl).innerHTML = `Sélection : <b>${esc(placeLabel(tp.site, tp.pole))} — ${esc(tp.name)} ${tp.start}–${tp.end} · ${esc(dl)}</b>`; $$('.tp-d', ST.empEl).forEach(c => { c.checked = !tp.days || !tp.days.length || tp.days.includes(+c.value); }); };
 ACT.empApplyTpl = () => {
   empSync(); const el = ST.empEl, t = (S_().settings.templates || {})[$('#tp_t', el).value], days = $$('.tp-d:checked', el).map(c => +c.value), cyc = $('#tp_c', el).value;
   if (!t) return toast('Choisis un shift type');
