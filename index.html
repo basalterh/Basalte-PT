@@ -822,7 +822,27 @@ function monthlyReport(S, empId, from, to) {
 
 // Bilan d'une période pour un contrat : contrat, réelles (congés inclus), sup., dues (manque + heures d'échange à rendre), total = sup. − dues
 // basis 'month' : seuil mensuel (prorata des jours de contrat) ; basis 'week' : heures/semaine × jours ÷ 7
+// Vue semaine / perso : contrat = heures du mois rapportées à la semaine (× 12 ÷ 52, au prorata des jours) ; heures supp = réelles au-delà du contrat ;
+// heures dues = heures prévues un jour d'absence NON JUSTIFIÉE (jamais pour des congés) + shifts échangés non rendus ; total = supp − dues. Aucun « écart » mensuel.
+const weekMinsOf = (S, emp) => Math.round(monthMins(S, emp) * 12 / 52);
+function injustList(S, empId, from, to) {
+  const out = [];
+  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { const a = absenceOn(S, empId, d, o.site, o.pole); if (a && absKind(a) === 'injust') out.push({ date: d, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole }); }));
+  return out;
+}
+function calcWeekly(S, empId, from, to) {
+  const emp = S.employees[empId]; if (!emp) return null;
+  const a = emp.contractFrom && emp.contractFrom > from ? emp.contractFrom : from, b = emp.contractTo && emp.contractTo < to ? emp.contractTo : to;
+  const lv = leaveMins(S, empId, from, to), full = weekMinsOf(S, emp);
+  const contrat = Math.max(0, (a <= b ? Math.round(full * daysBetween(a, b) / 7) : 0) - lv.neutralMins);
+  const h = hours(S, empId, from, to), abs = absentOwn(S, empId, from, to), inj = injustList(S, empId, from, to).reduce((t, x) => t + x.mins, 0);
+  const reelles = h.total - abs + lv.mins, rendre = h.dues || 0, dues = inj + rendre;
+  // heures supp = réelles au-delà du contrat ; les heures reprises à quelqu'un d'autre (hors échange) sont toujours des heures supp, même si la semaine reste sous le contrat
+  const sup = Math.max(0, reelles - contrat, h.sup || 0);
+  return { contrat, full, reprises: h.sup || 0, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, injust: inj, manque: 0, dues, sup, total: sup - dues };
+}
 function calcPeriod(S, empId, from, to, basis) {
+  if (basis === 'week') return calcWeekly(S, empId, from, to);
   const emp = S.employees[empId]; if (!emp) return null;
   const a = emp.contractFrom && emp.contractFrom > from ? emp.contractFrom : from, b = emp.contractTo && emp.contractTo < to ? emp.contractTo : to;
   let contrat = 0;
@@ -1163,7 +1183,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, absKind, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, absKind, calcWeekly, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -2533,6 +2553,17 @@ function recapHtml() {
   if (R.preset === 'year') return yearHtml();
   if (R.preset === 'repl') return replHtml();
   const rows = rcRows(), tot = rcSum(rows);
+  if (rcBasis() === 'week') {
+    const wk = R.preset === 'week', ctr = (c) => wk ? `${PT.fmtH(c.contrat)}<span class="muted small"> /sem.</span>` : PT.fmtH(c.contrat);
+    return `<div class="pad">${rcHead()}
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Heures supp.</th><th class="num">Heures dues</th><th class="num">Total</th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
+      <td class="num" data-tip="ctr|${r.e.id}">${ctr(r.c)}</td><td class="num" data-tip="reel|${r.e.id}"><b>${PT.fmtH(r.c.reelles)}</b></td>
+      <td class="num ${r.c.sup ? 'pos' : ''}" data-tip="sup|${r.e.id}">${r.c.sup ? '+' + PT.fmtH(r.c.sup) : '—'}</td><td class="num ${r.c.dues ? 'neg' : ''}" data-tip="dues|${r.e.id}">${r.c.dues ? PT.fmtH(r.c.dues) : '—'}</td>
+      <td class="num ${rcCls(r.c.total)}" data-tip="total|${r.e.id}"><b>${rcSig(r.c.total)}</b></td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td class="num">${wk ? '' : PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num ${tot.sup ? 'pos' : ''}">${tot.sup ? '+' + PT.fmtH(tot.sup) : '—'}</td><td class="num ${tot.dues ? 'neg' : ''}">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td class="num ${rcCls(tot.total)}"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
+    <div class="small muted" style="margin-top:10px;line-height:1.5"><p><b>Contrat</b> : heures du mois ramenées à la semaine (× 12 ÷ 52)${wk ? '' : ', au prorata des jours choisis'}. <b>Réelles</b> : heures faites (créneaux non remplacés + repris à d'autres + congés payés, un jour de congé comptant heures/semaine ÷ 6). <b>Heures supp.</b> : réelles au-delà du contrat. <b>Heures dues</b> : heures prévues un jour d'absence non justifiée, plus les shifts échangés non rendus (jamais pour des congés). <b>Total</b> = heures supp. − heures dues : vert = heures en plus, rouge = heures dues à l'entreprise.</p></div></div>`;
+  }
   return `<div class="pad">${rcHead()}
     ${rcBasis() === 'month' ? rcBanner(rows.map(r => r.e.id)) : ''}
     <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Écart</th><th class="num">À rendre</th><th class="num">Total</th></tr></thead><tbody>
@@ -2582,6 +2613,7 @@ ACT.rcCsv = () => {
   let csv;
   if (R.preset === 'repl') csv = ['Personne;Date;Debut;Fin;Heures;Salle;Pole;Remplace'].concat(replData().flatMap(e => e.rows.map(r => [full(emp(e.empId)), r.date, r.start, r.end, f(r.mins), r.site, poleLabel(r.pole), full(emp(r.ownerId))].join(';')))).join('\n');
   else if (R.preset === 'year') { const e = emp(R.empId) || visibleEmps()[0]; let cum = 0; csv = ['Mois;Contrat;Reelles;Ecart;Cumul'].concat(yearMonths(e.id).map(({ m, c }) => { cum += c.total; return [m.ym, f(c.contrat), f(c.reelles), f(c.ecart), f(cum)].join(';'); })).join('\n'); }
+  else if (rcBasis() === 'week') csv = ['Personne;Contrat;Reelles;Heures sup;Heures dues;Total'].concat(rcRows().map(r => [full(r.e), f(r.c.contrat), f(r.c.reelles), f(r.c.sup), f(r.c.dues), f(r.c.total)].join(';'))).join('\n');
   else csv = ['Personne;Contrat;Reelles;Ecart;A rendre;Total'].concat(rcRows().map(r => [full(r.e), f(r.c.contrat), f(r.c.reelles), f(r.c.ecart), f(r.c.rendre), f(r.c.total)].join(';'))).join('\n');
   fileDownload(`recap_${R.from}_${R.to}.csv`, '\ufeff' + csv, 'text/csv');
 };
@@ -2914,7 +2946,7 @@ function pdfPlan(doc, from, to, scope) {
 function pdfRecap(doc, from, to, scope) {
   const saved = ST.rc.from, savedT = ST.rc.to; ST.rc.from = from; ST.rc.to = to; const rows = rcRows(); ST.rc.from = saved; ST.rc.to = savedT;
   pdfHead(doc, `Récapitulatif des heures - ${fmtDate(from)} au ${fmtDate(to)}`, scope);
-  const yr = ST.rc.preset === 'year', cols = [['Personne', 87], ['Contrat', 38], ['Reelles', 38], [yr ? 'Sup.' : 'Ecart', 38], [yr ? 'Dues' : 'A rendre', 38], ['Total', 38]];
+  const yr = ST.rc.preset === 'year' || rcBasis() === 'week', cols = [['Personne', 87], ['Contrat', 38], ['Reelles', 38], [yr ? 'Sup.' : 'Ecart', 38], [yr ? 'Dues' : 'A rendre', 38], ['Total', 38]];
   let y = 24; const hd = () => { doc.setFillColor(30, 43, 77); doc.rect(10, y, 277, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(n), i ? x + w - 2 : x + 2, y + 5.4, { align: i ? 'right' : 'left' }); x += w; }); y += 8; doc.setTextColor(0); }; hd();
   const line = (v, e) => { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setDrawColor(210); doc.line(10, y + 7, 287, y + 7);
@@ -2945,6 +2977,24 @@ function rcTip(kind, id) {
   const ln = (l, n, extra = '') => `<div class="tp-r"><span>${l}</span><span>${H(n)}${extra}</span></div>`, sum = (l, n) => `<div class="tp-r tp-sum"><span>${l}</span><span>${H(n)}</span></div>`;
   const sh = n => `<span class="muted"> · ${n} shift${n > 1 ? 's' : ''}</span>`;
   let t = `<div class="tp-t">${esc(full(e))}</div>`;
+  if (rcBasis() === 'week' && ['ctr', 'sup', 'dues', 'total'].includes(kind)) {
+    if (kind === 'ctr') {
+      t += ln('Heures par mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>` + ln('Ramenées à la semaine (× 12 ÷ 52)', c.full);
+      if (c.contrat !== c.full) t += `<div class="muted">Au prorata (÷ 7 par jour choisi), ou réduit par un contrat qui commence / finit, ou une absence neutre</div>` + sum('Contrat sur la période', c.contrat);
+    } else if (kind === 'sup') {
+      t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + (c.reprises ? ln('Heures reprises à d\'autres', c.reprises) : '') + `<div class="tp-r tp-sum"><span>Heures supp.</span><span><b>${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</b></span></div><div class="tp-f">Heures faites au-delà du contrat de la période. Les heures reprises à quelqu'un d'autre (remplacement) comptent toujours, même si la semaine reste sous le contrat.</div>`;
+    } else if (kind === 'dues') {
+      const inj = PT.injustList(S, id, R.from, R.to);
+      t += inj.length ? `<div class="tp-s">Absence non justifiée</div>` + inj.map(x => ln(`${fmtDate(x.date)} ${x.start}–${x.end}`, x.mins)).join('') : '';
+      if (c.rendre) t += `<div class="tp-s">Shifts échangés non rendus</div>` + (d.dues || []).map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('');
+      if (!c.dues) t += '<div class="muted">Aucune heure due.</div>';
+      t += `<div class="tp-f">Heures dues = heures prévues un jour d'absence non justifiée + shifts échangés non rendus. Les congés payés ne comptent pas.</div>`;
+    } else {
+      t += ln('Heures supp.', c.sup) + (c.dues ? ln('− Heures dues', c.dues) : '') + `<div class="tp-r tp-sum"><span>Total</span><span><b>${rcSig(c.total)}</b></span></div>`;
+      t += `<div class="tp-f"><span style="color:var(--ok)">Vert</span> : heures en plus (l'entreprise les doit à la personne). <span style="color:var(--bad)">Rouge</span> : heures dues à l'entreprise. Total = heures supp. − heures dues.</div>`;
+    }
+    return t;
+  }
   if (kind === 'ctr') {
     t += rcBasis() === 'month' ? ln('Heures du mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>` : ln('Heures par semaine', PT.thresholdMins(S, e)) + `<div class="muted">Au prorata des jours choisis (÷ 7 par jour)</div>`;
     t += sum('Contrat sur la période', c.contrat);
