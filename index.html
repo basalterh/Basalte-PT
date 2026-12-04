@@ -468,6 +468,7 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .rcbar .btn.today{flex:none}
 @media(max-width:860px){.datenav.rcn{flex:none}.datenav.rcn .navlabel{font-size:12.5px}.datenav.rcn.week .navlabel{width:11em}.datenav.rcn.month .navlabel{width:8em}.datenav.rcn.year .navlabel{width:4em}
   .rcbar{gap:4px}.rcbar .btn.icon{width:34px;min-width:34px;padding:0}.rcbar .btn.sm{padding:0 6px;font-size:11px;min-width:36px}}
+@media(max-width:860px){.wk{grid-template-columns:34px repeat(7,minmax(84px,1fr));min-width:622px}.wk-axis span{right:3px;font-size:9px}.wk-day{padding:6px 2px}.wk-day .n{font-size:16px}.wk-day .d{font-size:9px;letter-spacing:0}.wk-day .add{display:none}}
 </style>
 </head>
 <body>
@@ -1488,8 +1489,8 @@ const ICON_POLE = _ic('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5"
 const ICON_FILTER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg>';
 const wkc = () => V.wkc || (isMobile() ? 'day' : 'grid');
 function vmHtml() {
-  const cur = V.view === 'week' ? wkc() : V.view, wide = !isMobile();
-  const items = [['day', 'Jour', 'Liste des créneaux d\'une journée'], ['line', 'Horizontal', 'Frise des heures, une ligne par personne']].concat(wide ? [['grid', 'Heures (grille)', 'Jours en colonnes, heures en lignes']] : [])
+  const cur = V.view === 'week' ? wkc() : V.view;
+  const items = [['day', 'Jour', 'Liste des créneaux d\'une journée'], ['line', 'Horizontal', 'Frise des heures, une ligne par personne']].concat([['grid', 'Heures (grille)', 'Jours en colonnes, heures en lignes']])
     .concat([['team', 'Par personne', 'Tableau personne × jour'], ['month', 'Mois', 'Vue du mois']]);
   return `<div class="menu vm">${items.map(([k, l, h]) => `<button class="${cur === k ? 'on' : ''}" data-a="vmPick" data-k="${k}"><span>${cur === k ? '✓' : ''}</span><div><div>${l}</div><div class="tiny muted" style="font-weight:500">${h}</div></div></button>`).join('')}</div>`;
 }
@@ -1523,7 +1524,7 @@ function menuHtml() {
 function mainHtml() {
   if (V.view === 'week') {
     const c = wkc();
-    if (c === 'day' || (isMobile() && c === 'grid')) { V.wkModeM = 'day'; return mobileWeekHtml(); }
+    if (c === 'day') { V.wkModeM = 'day'; return mobileWeekHtml(); }
     if (c === 'grid') { V.wkMode = 'auto'; return weekHtml(); }
     if (isMobile()) { V.wkModeM = c; return mobileWeekHtml(); }
     V.wkMode = c; return weekHtml();
