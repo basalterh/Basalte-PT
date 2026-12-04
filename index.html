@@ -454,6 +454,13 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 .rcnav{display:flex;align-items:center;gap:6px}.rcnav .btn.icon{width:40px;height:40px;font-size:22px;line-height:1;padding:0}
 .rcnl{min-width:13.5em;text-align:center;font-weight:700;font-size:15px;white-space:nowrap}
 @media(max-width:760px){.rcnl{min-width:9.5em;font-size:14px}}
+
+.rchead{margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
+.rchead .seg{display:flex;width:100%}.rchead .seg button{flex:1;padding-left:6px;padding-right:6px}
+.rcbar{display:flex;align-items:center;gap:8px}.rcbar input[type=date]{flex:1;min-width:0;width:auto!important}
+.rcnav.grow{flex:1;min-width:0}.rcnav .rcnl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:760px){.rcnl{min-width:0!important;font-size:14px}.rcnav .btn.icon{width:36px;height:36px}.rcbar .btn.sm{padding:0 10px}}
+@media(min-width:761px){.rchead{flex-direction:row;align-items:center;flex-wrap:wrap}.rchead .seg{width:auto}.rcbar{flex:1}.rcnav.grow{flex:0 1 auto}.rcbar .rcnav+.btn{margin-left:auto}}
 </style>
 </head>
 <body>
@@ -2406,9 +2413,9 @@ function rcHead() {
   const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso']];
   const pick = R.preset === 'custom'
     ? `<input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">`
-    : `<div class="rcnav"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="rcnl">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>`;
-  return `<div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
-      ${pick}<div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>`;
+    : `<div class="rcnav grow"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="rcnl">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>`;
+  return `<div class="rchead"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
+      <div class="rcbar">${pick}<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div></div>`;
 }
 ACT.rcNav = d => {
   const R = ST.rc, n = +d.n, a = PT.pdate(R.from);
