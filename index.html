@@ -791,6 +791,21 @@ function monthlyReport(S, empId, from, to) {
   });
 }
 
+// Bilan d'une période pour un contrat : contrat, réelles (congés inclus), sup., dues (manque + heures d'échange à rendre), total = sup. − dues
+// basis 'month' : seuil mensuel (prorata des jours de contrat) ; basis 'week' : heures/semaine × jours ÷ 7
+function calcPeriod(S, empId, from, to, basis) {
+  const emp = S.employees[empId]; if (!emp) return null;
+  const a = emp.contractFrom && emp.contractFrom > from ? emp.contractFrom : from, b = emp.contractTo && emp.contractTo < to ? emp.contractTo : to;
+  let contrat = 0;
+  if (a <= b) {
+    if (basis === 'month') monthsOf(from, to).forEach(m => { const x = m.from < a ? a : m.from, y = m.to > b ? b : m.to; if (x <= y) contrat += monthMins(S, emp) * daysBetween(x, y) / daysBetween(m.from, m.to); });
+    else contrat = thresholdMins(S, emp) * daysBetween(a, b) / 7;
+  }
+  contrat = Math.round(contrat);
+  const h = hours(S, empId, from, to), lv = leaveMins(S, empId, from, to), abs = absentOwn(S, empId, from, to);
+  const reelles = h.total - abs + lv.mins, rendre = h.dues || 0, sup = Math.max(0, reelles - contrat), manque = Math.max(0, contrat - reelles), dues = manque + rendre;
+  return { contrat, reelles, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, manque, dues, sup, total: sup - dues };
+}
 // Rapport semaine par semaine : travaillées, seuil, heures supp
 function weeklyReport(S, empId, from, to) {
   const emp = S.employees[empId];
@@ -1069,7 +1084,7 @@ function oldWindow(e) {
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
   hoursDetail, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
-  contractMins, monthMins, monthlyReport, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
+  contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
 })();
 if (typeof module !== 'undefined') module.exports = PT;
@@ -2368,44 +2383,75 @@ ACT.rhFindPick = d => {
 
 /* ── Récapitulatif ── */
 ST.rc = (() => { const x = PT.pdate(PT.today()); return { preset: 'month', from: PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), to: PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)) }; })();
+const rcBasis = () => ST.rc.preset === 'month' || ST.rc.preset === 'year' ? 'month' : 'week';
 function rcRows() {
-  const S = S_(), { from, to } = ST.rc, f = { site: V.site.length ? V.site : undefined, pole: V.pole.length ? V.pole : undefined };
+  const S = S_(), { from, to } = ST.rc, bs = rcBasis();
   const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps();
-  return list.map(e => {
-    const h = PT.hours(S, e.id, from, to, f), wr = PT.weeklyReport(S, e.id, from, to), rb = PT.recupBalance(S, e.id, from, to);
-    const mr = PT.monthlyReport(S, e.id, from, to), mo = mr.filter(m => !m.skipped);
-    return { e, h, over: wr.reduce((s, w) => s + w.over, 0), overM: mo.reduce((s, m) => s + m.over, 0), nM: mo.length, rb, weeks: wr, months: mr };
-  });
+  return list.map(e => ({ e, c: PT.calcPeriod(S, e.id, from, to, bs) })).filter(r => r.c);
 }
-function recapHtml() {
-  const R = ST.rc, rows = rcRows(), tot = rows.reduce((a, r) => ({ own: a.own + r.h.own, taken: a.taken + r.h.taken, total: a.total + r.h.total, over: a.over + r.over, overM: a.overM + r.overM, dues: a.dues + r.h.dues }), { own: 0, taken: 0, total: 0, over: 0, overM: 0, dues: 0 });
-  const presets = [['week', 'Semaine'], ['month', 'Mois'], ['quarter', 'Trimestre'], ['year', 'Année'], ['custom', 'Perso']];
-  return `<div class="pad">
-    <div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
+const rcSum = rows => rows.reduce((a, r) => { Object.keys(a).forEach(k => a[k] += r.c[k] || 0); return a; }, { contrat: 0, reelles: 0, sup: 0, dues: 0, total: 0 });
+const rcSig = n => n ? PT.fmtHs(n) : '—';
+const rcCls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
+function rcHead() {
+  const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso']];
+  return `<div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
       <input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">
-      <div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>
-    ${(() => { const no = rows.filter(x => x.nM && !x.e.contractMonthMins); return no.length ? `<div class="banner warn" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--warn,#e8b03a);border-radius:10px;font-size:13px">⚠ Heures par mois pas encore reprises dans PT pour ${no.map(x => esc(x.e.prenom + ' ' + x.e.nom)).join(', ')} : seuil mensuel calculé automatiquement (heures/semaine × 52 ÷ 12). Si RH les renseigne déjà, lancez la synchronisation et cochez « Heures / mois ». <button class="btn sm" data-a="openRh" style="margin-left:6px">Synchroniser avec RH</button></div>` : ''; })()}
-    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup. semaine</th><th class="num">Sup. mois</th><th class="num">À rendre</th><th class="num">Solde récup.</th></tr></thead><tbody>
-    ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
-      <td class="num" data-tip="own|${r.e.id}">${PT.fmtH(r.h.own)}</td><td class="num" data-tip="taken|${r.e.id}">${PT.fmtH(r.h.taken)}</td><td class="num" data-tip="total|${r.e.id}"><b>${PT.fmtH(r.h.total)}</b></td>
-      <td class="num ${r.over ? 'over' : ''}" data-tip="over|${r.e.id}">${r.over ? '+' + PT.fmtH(r.over) : '—'}</td><td class="num ${r.overM ? 'over' : ''}" data-tip="overm|${r.e.id}">${r.nM ? (r.overM ? '+' + PT.fmtH(r.overM) : '—') : '<span class="faint">n/a</span>'}</td><td class="num" data-tip="dues|${r.e.id}">${r.h.dues ? PT.fmtH(r.h.dues) : '—'}</td>
-      <td class="num ${r.rb.balance > 0 ? 'pos' : r.rb.balance < 0 ? 'neg' : ''}" data-tip="bal|${r.e.id}">${r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '—'}</td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.own)}</td><td class="num">${PT.fmtH(tot.taken)}</td><td class="num"><b>${PT.fmtH(tot.total)}</b></td><td class="num over">${tot.over ? '+' + PT.fmtH(tot.over) : '—'}</td><td class="num over">${tot.overM ? '+' + PT.fmtH(tot.overM) : '—'}</td><td class="num">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td></td></tr></tbody></table></div>
-    <p class="small muted" style="margin-top:10px">« Heures réelles » = ses créneaux non remplacés. « Heures en plus » = créneaux pris à d'autres (échanges inclus). « Sup. semaine » = dépassement du seuil hebdomadaire (ex. 35 h), semaine entière lundi→dimanche tous sites confondus. « Sup. mois » = dépassement du seuil mensuel du contrat annualisé (ex. 151,67 h), calculé sur les mois entiers de la période (« n/a » = aucun mois entier dans la période) ; chaque jour de congé (lundi→samedi) compte heures/semaine ÷ 6. « Solde récup. » = sup. du mois − récupérations posées. « À rendre » = créneaux faits par un remplaçant alors que la personne n'était pas absente. Filtres site/pôle : colonnes d'heures filtrées, heures sup. toujours sur toute la semaine.</p></div>`;
+      <div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>`;
 }
+function rcBanner(ids) {
+  const S = S_(), no = ids.map(id => S.employees[id]).filter(e => e && !e.contractMonthMins);
+  return no.length ? `<div class="banner warn" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--warn,#e8b03a);border-radius:10px;font-size:13px">⚠ Heures par mois pas encore reprises dans PT pour ${no.map(e => esc(e.prenom + ' ' + e.nom)).join(', ')} : seuil mensuel calculé automatiquement (heures/semaine × 52 ÷ 12). Si RH les renseigne déjà, lancez la synchronisation et cochez « Heures / mois ». <button class="btn sm" data-a="openRh" style="margin-left:6px">Synchroniser avec RH</button></div>` : '';
+}
+const rcNote = () => `<p class="small muted" style="margin-top:10px">« Contrat » = heures du contrat sur la période (${rcBasis() === 'month' ? 'heures du mois, au prorata si le contrat commence ou finit en cours de mois' : 'heures par semaine au prorata des jours choisis'}). « Réelles » = heures faites (créneaux non remplacés + créneaux pris à d'autres + congés : un jour de congé, lundi→samedi, compte heures/semaine ÷ 6). « Sup. » = réelles au-dessus du contrat. « Dues » = heures non faites par rapport au contrat + heures d'un échange non rendues. « Total » = Sup. − Dues.</p>`;
+function recapHtml() {
+  const R = ST.rc;
+  if (R.preset === 'year') return yearHtml();
+  const rows = rcRows(), tot = rcSum(rows);
+  return `<div class="pad">${rcHead()}
+    ${rcBasis() === 'month' ? rcBanner(rows.map(r => r.e.id)) : ''}
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Sup.</th><th class="num">Dues</th><th class="num">Total</th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
+      <td class="num" data-tip="ctr|${r.e.id}">${PT.fmtH(r.c.contrat)}</td><td class="num" data-tip="reel|${r.e.id}"><b>${PT.fmtH(r.c.reelles)}</b></td>
+      <td class="num ${r.c.sup ? 'over' : ''}" data-tip="sup|${r.e.id}">${r.c.sup ? '+' + PT.fmtH(r.c.sup) : '—'}</td><td class="num ${r.c.dues ? 'neg' : ''}" data-tip="dues|${r.e.id}">${r.c.dues ? PT.fmtH(r.c.dues) : '—'}</td>
+      <td class="num ${rcCls(r.c.total)}" data-tip="total|${r.e.id}"><b>${rcSig(r.c.total)}</b></td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num over">${tot.sup ? '+' + PT.fmtH(tot.sup) : '—'}</td><td class="num ${tot.dues ? 'neg' : ''}">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td class="num ${rcCls(tot.total)}"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
+    ${rcNote()}</div>`;
+}
+// Vue Année : une personne, mois par mois
+function yearMonths(id) {
+  const S = S_(), R = ST.rc;
+  return PT.monthsOf(R.from, R.to).map(m => ({ m, c: PT.calcPeriod(S, id, m.from, m.to, 'month') })).filter(x => x.c);
+}
+function yearHtml() {
+  const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps(), R = ST.rc;
+  if (!list.length) return `<div class="pad">${rcHead()}<div class="empty">Aucune personne.</div></div>`;
+  if (!list.some(e => e.id === R.empId)) R.empId = list[0].id;
+  const e = emp(R.empId), ms = yearMonths(e.id), tot = rcSum(ms);
+  return `<div class="pad">${rcHead()}
+    <div class="row wrap" style="margin-bottom:12px"><select data-a="rcEmp" style="max-width:260px">${list.map(x => `<option value="${x.id}"${x.id === R.empId ? ' selected' : ''}>${esc(full(x))}</option>`).join('')}</select>
+      <span class="chip">Contrat : ${PT.fmtH(PT.thresholdMins(S_(), e))}/sem. · ${PT.fmtH(PT.monthMins(S_(), e))}/mois</span></div>
+    ${rcBanner([e.id])}
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Mois</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Sup.</th><th class="num">Dues</th><th class="num">Total</th></tr></thead><tbody>
+    ${ms.map(({ m, c }) => `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num">${c.contrat ? PT.fmtH(c.contrat) : '—'}</td><td class="num"><b>${c.reelles ? PT.fmtH(c.reelles) : '—'}</b>${c.leave ? ` <span class="muted small">(dont congés ${PT.fmtH(c.leave)})</span>` : ''}</td>
+      <td class="num ${c.sup ? 'over' : ''}">${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</td><td class="num ${c.dues ? 'neg' : ''}">${c.dues ? PT.fmtH(c.dues) : '—'}</td><td class="num ${rcCls(c.total)}"><b>${rcSig(c.total)}</b></td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num over">${tot.sup ? '+' + PT.fmtH(tot.sup) : '—'}</td><td class="num ${tot.dues ? 'neg' : ''}">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td class="num ${rcCls(tot.total)}"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
+    ${rcNote()}<p class="small muted">Le total de l'année additionne les mois : Sup. et Dues sont comptés mois par mois, et la colonne Total est l'écart net sur l'année.</p></div>`;
+}
+ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(V.date || PT.today()), p = d.p; R.preset = p;
   if (p === 'week') { R.from = PT.mondayOf(V.date); R.to = PT.addDays(R.from, 6); }
   if (p === 'month') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
-  if (p === 'quarter') { const q = Math.floor(x.getMonth() / 3) * 3; R.from = PT.dstr(new Date(x.getFullYear(), q, 1)); R.to = PT.dstr(new Date(x.getFullYear(), q + 3, 0)); }
   if (p === 'year') { R.from = `${x.getFullYear()}-01-01`; R.to = `${x.getFullYear()}-12-31`; }
   render();
 };
 ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.rc.to < ST.rc.from) ST.rc.to = ST.rc.from; render(); };
 ACT.rcCsv = () => {
-  const rows = rcRows(), f = n => (n / 60).toFixed(2).replace('.', ',');
-  const csv = ['Personne;Heures réelles;Heures en plus;Total;Sup semaine;Sup mois;A rendre;Solde recup'].concat(rows.map(r => [full(r.e), f(r.h.own), f(r.h.taken), f(r.h.total), f(r.over), r.nM ? f(r.overM) : '', f(r.h.dues), f(r.rb.balance)].join(';'))).join('\n');
-  fileDownload(`recap_${ST.rc.from}_${ST.rc.to}.csv`, '﻿' + csv, 'text/csv');
+  const f = n => (n / 60).toFixed(2).replace('.', ','), R = ST.rc;
+  let csv;
+  if (R.preset === 'year') { const e = emp(R.empId) || visibleEmps()[0]; csv = ['Mois;Contrat;Reelles;Sup;Dues;Total'].concat(yearMonths(e.id).map(({ m, c }) => [m.ym, f(c.contrat), f(c.reelles), f(c.sup), f(c.dues), f(c.total)].join(';'))).join('\n'); }
+  else csv = ['Personne;Contrat;Reelles;Sup;Dues;Total'].concat(rcRows().map(r => [full(r.e), f(r.c.contrat), f(r.c.reelles), f(r.c.sup), f(r.c.dues), f(r.c.total)].join(';'))).join('\n');
+  fileDownload(`recap_${R.from}_${R.to}.csv`, '\ufeff' + csv, 'text/csv');
 };
 ACT.rcDetail = d => {
   const e = emp(d.id), S = S_(), R = ST.rc, rb = PT.recupBalance(S, e.id, R.from, R.to), wr = PT.weeklyReport(S, e.id, R.from, R.to);
@@ -2736,17 +2782,15 @@ function pdfPlan(doc, from, to, scope) {
 function pdfRecap(doc, from, to, scope) {
   const saved = ST.rc.from, savedT = ST.rc.to; ST.rc.from = from; ST.rc.to = to; const rows = rcRows(); ST.rc.from = saved; ST.rc.to = savedT;
   pdfHead(doc, `Récapitulatif des heures - ${fmtDate(from)} au ${fmtDate(to)}`, scope);
-  const cols = [['Personne', 70], ['Heures réelles', 35], ['Heures en plus', 35], ['Total', 35], ['Sup. semaine', 30], ['Sup. mois', 30], ['A rendre', 28], ['Solde récup.', 35]];
+  const cols = [['Personne', 87], ['Contrat', 38], ['Reelles', 38], ['Sup.', 38], ['Dues', 38], ['Total', 38]];
   let y = 24; const hd = () => { doc.setFillColor(30, 43, 77); doc.rect(10, y, 277, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(n), i ? x + w - 2 : x + 2, y + 5.4, { align: i ? 'right' : 'left' }); x += w; }); y += 8; doc.setTextColor(0); }; hd();
-  rows.forEach(r => {
-    if (y > 192) { doc.addPage(); y = 14; hd(); }
-    const v = [full(r.e), PT.fmtH(r.h.own), PT.fmtH(r.h.taken), PT.fmtH(r.h.total), r.over ? '+' + PT.fmtH(r.over) : '-', r.nM ? (r.overM ? '+' + PT.fmtH(r.overM) : '-') : 'n/a', r.h.dues ? PT.fmtH(r.h.dues) : '-', r.rb.over || r.rb.used ? PT.fmtHs(r.rb.balance) : '-'];
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setDrawColor(210); doc.line(10, y + 7, 287, y + 7);
-    doc.setFillColor(...hexRgb(r.e.color)); doc.circle(12, y + 3.6, 1.2, 'F');
-    let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(v[i]), i ? x + w - 2 : x + 6, y + 5, { align: i ? 'right' : 'left' }); x += w; }); y += 7;
-  });
-  const no = rows.filter(x => x.nM && !x.e.contractMonthMins);
+  const line = (v, e) => { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setDrawColor(210); doc.line(10, y + 7, 287, y + 7);
+    if (e) { doc.setFillColor(...hexRgb(e.color)); doc.circle(12, y + 3.6, 1.2, 'F'); }
+    let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(v[i]), i ? x + w - 2 : x + 6, y + 5, { align: i ? 'right' : 'left' }); x += w; }); y += 7; };
+  rows.forEach(r => { if (y > 192) { doc.addPage(); y = 14; hd(); } line([full(r.e), PT.fmtH(r.c.contrat), PT.fmtH(r.c.reelles), r.c.sup ? '+' + PT.fmtH(r.c.sup) : '-', r.c.dues ? PT.fmtH(r.c.dues) : '-', r.c.total ? PT.fmtHs(r.c.total) : '-'], r.e); });
+  const t = rcSum(rows); doc.setFont('helvetica', 'bold'); line(['Total', PT.fmtH(t.contrat), PT.fmtH(t.reelles), t.sup ? '+' + PT.fmtH(t.sup) : '-', t.dues ? PT.fmtH(t.dues) : '-', t.total ? PT.fmtHs(t.total) : '-']);
+  const no = rcBasis() === 'month' ? rows.filter(x => !x.e.contractMonthMins) : [];
   if (no.length) { if (y > 190) { doc.addPage(); y = 14; } doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 90, 0);
     doc.text(pdfTxt('Attention : heures par mois non reprises dans PT pour ' + no.map(x => full(x.e)).join(', ') + ' - seuil calcule (heures/semaine x 52 / 12).'), 10, y + 6, { maxWidth: 277 }); doc.setTextColor(0); }
 }
@@ -2765,36 +2809,27 @@ function blkTip(key) {
 function rcTip(kind, id) {
   if (kind === 'blk') return blkTip(id);
   const S = S_(), R = ST.rc, e = emp(id); if (!e) return '';
-  const f = { site: V.site.length ? V.site : undefined, pole: V.pole.length ? V.pole : undefined }, H = n => `<b>${PT.fmtH(n)}</b>`;
-  const d = PT.hoursDetail(S, id, R.from, R.to, f), h = PT.hours(S, id, R.from, R.to, f), nm = x => esc(full(emp(x) || { nom: '?', prenom: '' }));
-  const ln = (l, n, extra = '') => `<div class="tp-r"><span>${l}</span><span>${H(n)}${extra}</span></div>`;
+  const H = n => `<b>${PT.fmtH(n)}</b>`, c = PT.calcPeriod(S, id, R.from, R.to, rcBasis()), d = PT.hoursDetail(S, id, R.from, R.to), nm = x => esc(full(emp(x) || { nom: '?', prenom: '' }));
+  const ln = (l, n, extra = '') => `<div class="tp-r"><span>${l}</span><span>${H(n)}${extra}</span></div>`, sum = (l, n) => `<div class="tp-r tp-sum"><span>${l}</span><span>${H(n)}</span></div>`;
   const sh = n => `<span class="muted"> · ${n} shift${n > 1 ? 's' : ''}</span>`;
-  const wr = PT.weeklyReport(S, id, R.from, R.to), rb = PT.recupBalance(S, id, R.from, R.to), seuil = PT.thresholdMins(S, e);
   let t = `<div class="tp-t">${esc(full(e))}</div>`;
-  if (kind === 'own') {
-    t += d.own.length ? d.own.map(x => ln(esc(placeLabel(x.site, x.pole)), x.mins, sh(x.n))).join('') : '<div class="muted">Aucun shift sur la période.</div>';
-    if (d.covered.length) t += `<div class="tp-s">Remplacé·e (non compté)</div>` + d.covered.map(x => ln('par ' + nm(x.id), x.mins, sh(x.n))).join('');
-    t += `<div class="tp-f">Ses shifts non remplacés</div>`;
-  } else if (kind === 'taken') {
-    t += d.taken.length ? d.taken.map(x => ln((x.exchange ? 'Échange avec ' : 'À la place de ') + nm(x.id), x.mins, sh(x.n))).join('') : '<div class="muted">Aucun shift pris à quelqu\'un d\'autre.</div>';
-    t += `<div class="tp-f">Shifts pris à d'autres (échanges inclus)</div>`;
-  } else if (kind === 'total') {
-    t += ln('Heures réelles', h.own) + ln('+ Heures en plus', h.taken) + `<div class="tp-r tp-sum"><span>Total</span><span>${H(h.total)}</span></div>`;
-  } else if (kind === 'over') {
-    const w = wr.filter(x => x.over);
-    t += `<div class="muted" style="margin-bottom:4px">Seuil : ${PT.fmtH(seuil)} par semaine</div>`;
-    t += w.length ? w.map(x => ln(`Semaine du ${fmtDate(x.week)}`, x.over, `<span class="muted"> · ${PT.fmtH(x.worked)} faites</span>`)).join('') : '<div class="muted">Aucun dépassement.</div>';
-    t += `<div class="tp-f">Heures au-dessus du seuil, semaine par semaine</div>`;
-  } else if (kind === 'overm') {
-    const mr = PT.monthlyReport(S, id, R.from, R.to).filter(x => !x.skipped);
-    t += `<div class="muted" style="margin-bottom:4px">Seuil : ${PT.fmtH(PT.monthMins(S, e))} par mois (contrat annualisé)</div>`;
-    t += mr.length ? mr.map(x => ln(`${PT.MONTHS[+x.ym.slice(5) - 1]} ${x.ym.slice(0, 4)}`, x.over, `<span class="muted"> · ${PT.fmtH(x.worked)} faites / ${PT.fmtH(x.seuil)}${x.prorata ? ' (prorata)' : ''}</span>`)).join('') : '<div class="muted">Aucun mois entier dans la période : choisis « Mois », « Trimestre » ou « Année ».</div>';
-    t += `<div class="tp-f">Heures au-dessus du seuil mensuel, mois par mois</div>`;
+  if (kind === 'ctr') {
+    t += rcBasis() === 'month' ? ln('Heures du mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>` : ln('Heures par semaine', PT.thresholdMins(S, e)) + `<div class="muted">Au prorata des jours choisis (÷ 7 par jour)</div>`;
+    t += sum('Contrat sur la période', c.contrat);
+  } else if (kind === 'reel') {
+    t += d.own.map(x => ln(esc(placeLabel(x.site, x.pole)), x.mins, sh(x.n))).join('') || '<div class="muted">Aucun shift.</div>';
+    if (d.taken.length) t += `<div class="tp-s">Pris à d'autres</div>` + d.taken.map(x => ln((x.exchange ? 'Échange avec ' : 'À la place de ') + nm(x.id), x.mins, sh(x.n))).join('');
+    if (c.absent) t += ln('− Créneaux prévus pendant un congé', c.absent);
+    if (c.leave) t += ln('+ Congés', c.leave, `<span class="muted"> · ${c.leaveDays} j</span>`);
+    t += sum('Heures réelles', c.reelles);
+  } else if (kind === 'sup') {
+    t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + sum('Sup.', c.sup);
   } else if (kind === 'dues') {
-    t += d.dues.length ? d.dues.map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('') : '';
-    t += `<div class="tp-f">Heures de ses shifts faites par d'autres : à lui rendre</div>`;
-  } else if (kind === 'bal') {
-    t += ln('Heures sup. du mois gagnées', rb.over) + ln('− Récup posée', rb.used) + `<div class="tp-r tp-sum"><span>Solde à poser</span><span>${H(rb.balance)}</span></div>`;
+    t += ln('Heures non faites (contrat − réelles)', c.manque);
+    t += c.rendre ? ln('Heures d\'échange à rendre', c.rendre) + (d.dues || []).map(x => ln('· ' + nm(x.id) + ' a pris', x.mins, sh(x.n))).join('') : '';
+    t += sum('Dues', c.dues);
+  } else if (kind === 'total') {
+    t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + (c.rendre ? ln('− Heures à rendre', c.rendre) : '') + `<div class="tp-r tp-sum"><span>Total</span><span><b>${rcSig(c.total)}</b></span></div>`;
   }
   return t;
 }
