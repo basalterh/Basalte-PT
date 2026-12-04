@@ -3258,7 +3258,7 @@ ACT.replRun = () => {
 function replResultHtml() {
   const { spec, plan: p } = ST.repl.res, S = S_(), own = emp(spec.ownerId);
   const nm = id => esc(full(emp(id))), conf = p.notes.filter(n => n.kind === 'conflict'), outc = p.notes.filter(n => n.kind === 'contract');
-  const dts = a => [...new Set(a.map(n => n.date))].slice(0, 8).map(fmtDate).join(', ') + (new Set(a.map(n => n.date)).size > 8 ? '…' : '');
+  const dts = a => [...new Set(a.map(n => n.date))].slice(0, 8).map(fmtDate).join(', ') + (new Set(a.map(n => n.date)).size > 8 ? ' et d\'autres' : '');
   const tbl = p.by.length ? `<table class="tbl"><thead><tr><th>Remplaçant·e</th><th class="num">Créneaux</th><th class="num">Heures reprises</th></tr></thead><tbody>${p.by.map(b => `<tr><td><b>${nm(b.coverId)}</b><div class="tiny muted">${Object.entries(b.poles).map(([pl, m]) => esc(poleLabel(pl)) + ' ' + PT.fmtH(m)).join(' · ')}</div></td><td class="num">${b.n}</td><td class="num"><b>${PT.fmtH(b.mins)}</b></td></tr>`).join('')}
     <tr><td><b>Total</b></td><td class="num">${p.nSlots}</td><td class="num"><b>${PT.fmtH(p.mins)}</b></td></tr></tbody></table>` : '<div class="muted small">Aucun créneau de cette personne ne correspond aux pôles / jours choisis sur cette période.</div>';
   return `<div class="sc" style="margin-top:14px"><div class="sc-h"><span class="sc-n">Résultat · ${nm(spec.ownerId)} du ${fmtDate(spec.from)} au ${fmtDate(spec.to)}</span></div>
