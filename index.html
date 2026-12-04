@@ -469,6 +469,7 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 @media(max-width:860px){.datenav.rcn{flex:none}.datenav.rcn .navlabel{font-size:12.5px}.datenav.rcn.week .navlabel{width:11em}.datenav.rcn.month .navlabel{width:8em}.datenav.rcn.year .navlabel{width:4em}
   .rcbar{gap:4px}.rcbar .btn.icon{width:34px;min-width:34px;padding:0}.rcbar .btn.sm{padding:0 6px;font-size:11px;min-width:36px}}
 @media(max-width:860px){.wk{grid-template-columns:34px repeat(7,minmax(84px,1fr));min-width:622px}.wk-axis span{right:3px;font-size:9px}.wk-day{padding:6px 2px}.wk-day .n{font-size:16px}.wk-day .d{font-size:9px;letter-spacing:0}.wk-day .add{display:none}}
+button[data-a=toggleMenu]{position:relative}.rhdot{position:absolute;top:7px;right:calc(50% - 20px);width:10px;height:10px;border-radius:50%;background:var(--warn,#fbbf24);box-shadow:0 0 0 2px var(--surface,#0e131c)}
 </style>
 </head>
 <body>
@@ -1518,7 +1519,7 @@ function render() {
     <button data-a="view" data-v="recap" aria-label="Récap" title="Récap des heures" class="${V.view === 'recap' ? 'on' : ''}">${NAVI.recap}</button>
     <button data-a="openSim" aria-label="Simulation" title="Simulation d'absence">${NAVI.sim}</button>
     <button data-a="toggleSide" aria-label="Fiches employés" title="Fiches employés" class="${V.side ? 'on' : ''}">${ICON_USER}</button>
-    <button data-a="toggleMenu" aria-label="Plus" title="Réglages, historique, sauvegarde…" class="${V.menu ? 'on' : ''}">${NAVI.more}</button>
+    <button data-a="toggleMenu" aria-label="Plus" title="Réglages, historique, sauvegarde…" class="${V.menu ? 'on' : ''}">${NAVI.more}${ST.rhBadge ? '<i class="rhdot"></i>' : ''}</button>
   </nav>
   ${V.menu ? menuHtml() : ''}${V.vm ? vmHtml() : ''}`;
   const m = $('.main'); if (m) { m.scrollTop = sc; m.scrollLeft = scx; }
@@ -1578,7 +1579,7 @@ ACT.vmPick = d => {
 ACT.toggleVm = () => { V.vm = !V.vm; V.menu = false; V.fp = false; render(); };
 function menuHtml() {
   const it = (a, i, l) => `<button data-a="${a}"><span>${i}</span>${l}</button>`;
-  return `<div class="menu">${it('openRh', '🔗', 'Synchroniser avec RH')}${it('openChange', '📅', 'Nouveau planning à une date')}${it('openRepl', '🔄', 'Remplacement')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
+  return `<div class="menu">${it('openRh', '🔗', 'Synchroniser avec RH' + (ST.rhBadge ? ` <span class="chip warn" style="margin-left:6px">${ST.rhBadge} changement${ST.rhBadge > 1 ? 's' : ''}</span>` : ''))}${it('openChange', '📅', 'Nouveau planning à une date')}${it('openRepl', '🔄', 'Remplacement')}${it('openSim', '⚗', 'Simulation d\'absence')}${it('openWeekend', '🔁', 'Rotation week-end')}${it('openPrint', '🖨', 'Imprimer / PDF')}<hr>
     ${it('openHistory', '🕘', 'Historique des modifications')}${it('openBackup', '💾', 'Sauvegarder / restaurer')}${it('openSettings', '⚙', 'Réglages')}
     ${Store.mode === 'online' ? '<hr>' + it('logout', '⏏', 'Déconnexion') : ''}</div>`;
 }
@@ -2379,12 +2380,22 @@ function rhRender() {
   const nb = $('.md-b', el); if (nb) nb.scrollTop = top;
 }
 let S_RH = null;
+// Veille : à l'ouverture et au retour sur l'onglet, PT compare RH et sa copie (lecture seule) et signale les changements par une pastille — rien n'est modifié
+ST.rhBadge = 0; ST.rhAt = 0;
+async function rhWatch(force) {
+  if (Store.mode !== 'online' || (!force && Date.now() - ST.rhAt < 120000)) return;
+  ST.rhAt = Date.now();
+  try {
+    const plan = rhPlan(rhLoad(await Store.readRH())), n = plan.people.filter(p => p.kind !== 'new').length + plan.conges.length;
+    if (n !== ST.rhBadge) { ST.rhBadge = n; render(); }
+  } catch (e) { /* hors ligne ou RH illisible : on réessaiera */ }
+}
 ACT.openRh = async () => {
   V.menu = false; render();
   if (Store.mode !== 'online') return toast('Connecte-toi pour lire la base de RH');
   const el = openModal({ title: 'Synchroniser avec RH', cls: 'lg', body: '<div class="muted" style="padding:20px;text-align:center">Lecture de RH…</div>' });
   try { S_RH = rhLoad(await Store.readRH()); } catch (e) { el.remove(); return toast('RH illisible : ' + e.message, 6000); }
-  ST.rhPlan = rhPlan(S_RH); ST.rhEl = el; ST.rhTab = 'new'; rhInit(ST.rhPlan);
+  ST.rhPlan = rhPlan(S_RH); ST.rhEl = el; ST.rhTab = 'new'; rhInit(ST.rhPlan); ST.rhBadge = ST.rhPlan.people.filter(p => p.kind !== 'new').length + ST.rhPlan.conges.length; ST.rhAt = Date.now();
   const first = RH_TABS.find(([t]) => rhItems(ST.rhPlan, t).length); if (first) ST.rhTab = first[0];
   rhRender();
 };
@@ -2428,7 +2439,9 @@ ACT.rhApply = () => {
     tx.log(`Synchronisation RH : ${nP} personne(s), ${nC} congé(s)`);
     op.undo = `Synchronisation RH : ${nP} personne(s), ${nC} congé(s)`;
   }, op);
-  el.remove(); toast(`Repris de RH : ${nP} personne(s), ${nC} congé(s)` + (nW ? ` — ${nW} week-end(s) ajouté(s) (CDD prolongé : ${wl.join(', ')})` : ''), nW ? 7000 : 4500); render();
+  el.remove(); toast(`Repris de RH : ${nP} personne(s), ${nC} congé(s)` + (nW ? ` — ${nW} week-end(s) ajouté(s) (CDD prolongé : ${wl.join(', ')})` : ''), nW ? 7000 : 4500);
+  try { const pl = rhPlan(S_RH); ST.rhBadge = pl.people.filter(p => p.kind !== 'new').length + pl.conges.length; } catch (e) { /* badge recalculé au prochain retour sur l'onglet */ }
+  render();
 };
 /* Fiche employé : lier / délier manuellement */
 ACT.rhUnlink = () => { empSync(); ST.emp.rhId = null; empRender(); };
@@ -3094,7 +3107,7 @@ function migrationPrompt(m) {
   });
 }
 function showLogin(on) { $('#login').classList.toggle('hide', !on); }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) weekendAuto(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { weekendAuto(); rhWatch(); } });
 (function boot() {
   Store.loadLocal();
   Store.sub(() => render());
@@ -3105,7 +3118,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) week
     if (!u) { showLogin(true); render(); return; }
     showLogin(false);
     const pending = await Store.goOnline(u);
-    render(); weekendAuto();
+    render(); weekendAuto(); rhWatch(true);
     if (pending && (pending.report.employeesNew > 0)) migrationPrompt(pending);
   });
   go.addEventListener('click', async () => {
