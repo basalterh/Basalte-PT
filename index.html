@@ -838,21 +838,22 @@ function calcWeekly(S, empId, from, to) {
   const h = hours(S, empId, from, to), abs = absentOwn(S, empId, from, to), inj = injustList(S, empId, from, to).reduce((t, x) => t + x.mins, 0);
   const reelles = h.total - abs + lv.mins, rendre = h.dues || 0, dues = inj + rendre;
   // heures supp = réelles au-delà du contrat ; les heures reprises à quelqu'un d'autre (hors échange) sont toujours des heures supp, même si la semaine reste sous le contrat
-  const sup = Math.max(0, reelles - contrat, h.sup || 0);
-  return { contrat, full, reprises: h.sup || 0, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, injust: inj, manque: 0, dues, sup, total: sup - dues };
+  const ponct = ponctMins(S, empId, from, to), sup = (h.sup || 0) + ponct;
+  return { contrat, full, ponct, reprises: h.sup || 0, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, injust: inj, manque: 0, dues, sup, total: sup - dues };
 }
-// Vue Mois : contrat = heures du mois ; heures supp = tout ce qui dépasse les shifts récurrents (heures reprises à d'autres hors échange + shifts ponctuels + week-ends de rotation),
+// Shifts ponctuels (hors rotation week-end, qui reste un shift type) faits en plus du planning récurrent
+function ponctMins(S, empId, from, to) {
+  let t = 0;
+  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { if (!o.cover && o.kind === 'extra' && o.tag !== 'weekend' && !absenceOn(S, empId, d, o.site, o.pole)) t += o.mins; }));
+  return t;
+}
+// Vue Mois : contrat = heures du mois ; heures supp = tout ce qui dépasse les shifts récurrents (heures reprises à d'autres hors échange + shifts ponctuels ; les week-ends de rotation restent des shifts types),
 // quel que soit le nombre de jours du mois ; heures dues = absences non justifiées + échanges non rendus (jamais les congés) ; total = supp − dues
 function calcMonthView(S, empId, from, to) {
   const c = calcPeriod(S, empId, from, to, 'month'); if (!c) return null;
-  let ponct = 0, wk = 0;
-  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => {
-    if (o.cover || o.kind !== 'extra' || absenceOn(S, empId, d, o.site, o.pole)) return;
-    if (o.tag === 'weekend') wk += o.mins; else ponct += o.mins;
-  }));
   const reprises = hours(S, empId, from, to).sup || 0, injust = injustList(S, empId, from, to).reduce((t, x) => t + x.mins, 0);
-  const sup = reprises + ponct + wk, dues = injust + c.rendre;
-  return { ...c, reprises, ponct, weekend: wk, injust, manque: 0, sup, dues, total: sup - dues };
+  const ponct = ponctMins(S, empId, from, to), sup = reprises + ponct, dues = injust + c.rendre;
+  return { ...c, reprises, ponct, injust, manque: 0, sup, dues, total: sup - dues };
 }
 function calcPeriod(S, empId, from, to, basis) {
   if (basis === 'week') return calcWeekly(S, empId, from, to);
@@ -2577,7 +2578,7 @@ function recapHtml() {
       <td class="num ${r.c.sup ? 'pos' : ''}" data-tip="sup|${r.e.id}">${r.c.sup ? '+' + PT.fmtH(r.c.sup) : '—'}</td><td class="num ${r.c.dues ? 'neg' : ''}" data-tip="dues|${r.e.id}">${r.c.dues ? PT.fmtH(r.c.dues) : '—'}</td>
       <td class="num ${rcCls(r.c.total)}" data-tip="total|${r.e.id}"><b>${rcSig(r.c.total)}</b></td></tr>`).join('')}
     <tr><td><b>Total</b></td><td class="num">${wk || mo ? '' : PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num ${tot.sup ? 'pos' : ''}">${tot.sup ? '+' + PT.fmtH(tot.sup) : '—'}</td><td class="num ${tot.dues ? 'neg' : ''}">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td class="num ${rcCls(tot.total)}"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
-    <div class="small muted" style="margin-top:10px;line-height:1.5"><p><b>Contrat</b> : ${mo ? 'heures du mois (au prorata si le contrat commence ou finit en cours de mois)' : `heures du mois ramenées à la semaine (× 12 ÷ 52)${wk ? '' : ', au prorata des jours choisis'}`}. <b>Réelles</b> : heures faites (créneaux non remplacés + repris à d'autres + congés payés, un jour de congé comptant heures/semaine ÷ 6). <b>Heures supp.</b> : ${mo ? 'heures faites en plus des shifts récurrents (remplacements, shifts ponctuels, week-ends de rotation), sans effet du nombre de jours du mois' : 'réelles au-delà du contrat'}. <b>Heures dues</b> : heures prévues un jour d'absence non justifiée, plus les shifts échangés non rendus (jamais pour des congés). <b>Total</b> = heures supp. − heures dues : vert = heures en plus, rouge = heures dues à l'entreprise.</p></div></div>`;
+    <div class="small muted" style="margin-top:10px;line-height:1.5"><p><b>Contrat</b> : ${mo ? 'heures du mois (au prorata si le contrat commence ou finit en cours de mois)' : `heures du mois ramenées à la semaine (× 12 ÷ 52)${wk ? '' : ', au prorata des jours choisis'}`}. <b>Réelles</b> : heures faites (créneaux non remplacés + repris à d'autres + congés payés, un jour de congé comptant heures/semaine ÷ 6). <b>Heures supp.</b> : ${mo ? 'heures faites en plus des shifts récurrents (remplacements, shifts ponctuels ; les week-ends de rotation restent des shifts types)' : 'faites en plus des shifts types (remplacements, shifts ponctuels)'}. <b>Heures dues</b> : heures prévues un jour d'absence non justifiée, plus les shifts échangés non rendus (jamais pour des congés). <b>Total</b> = heures supp. − heures dues : vert = heures en plus, rouge = heures dues à l'entreprise.</p></div></div>`;
   }
   return `<div class="pad">${rcHead()}
     ${rcBasis() === 'month' ? rcBanner(rows.map(r => r.e.id)) : ''}
@@ -2997,13 +2998,11 @@ function rcTip(kind, id) {
     if (kind === 'ctr' && mo) {
       t += ln('Heures du mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>`;
       if (c.contrat !== PT.monthMins(S, e)) t += `<div class="muted">Au prorata des jours de contrat dans le mois, ou réduit par une absence neutre</div>` + sum('Contrat sur la période', c.contrat);
-    } else if (kind === 'sup' && mo) {
-      t += (c.reprises ? ln('Heures reprises à d\'autres', c.reprises) : '') + (c.ponct ? ln('Shifts ponctuels', c.ponct) : '') + (c.weekend ? ln('Week-ends de rotation', c.weekend) : '') + `<div class="tp-r tp-sum"><span>Heures supp.</span><span><b>${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</b></span></div><div class="tp-f">Heures faites en plus des shifts récurrents, quel que soit le nombre de jours du mois. Les échanges ne comptent pas.</div>`;
+    } else if (kind === 'sup') {
+      t += (c.reprises ? ln('Heures reprises à d\'autres', c.reprises) : '') + (c.ponct ? ln('Shifts ponctuels', c.ponct) : '') + `<div class="tp-r tp-sum"><span>Heures supp.</span><span><b>${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</b></span></div><div class="tp-f">Heures faites en plus des shifts types (remplacements, shifts ponctuels). Les week-ends de rotation et les échanges ne comptent pas.</div>`;
     } else if (kind === 'ctr') {
       t += ln('Heures par mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>` + ln('Ramenées à la semaine (× 12 ÷ 52)', c.full);
       if (c.contrat !== c.full) t += `<div class="muted">Au prorata (÷ 7 par jour choisi), ou réduit par un contrat qui commence / finit, ou une absence neutre</div>` + sum('Contrat sur la période', c.contrat);
-    } else if (kind === 'sup') {
-      t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + (c.reprises ? ln('Heures reprises à d\'autres', c.reprises) : '') + `<div class="tp-r tp-sum"><span>Heures supp.</span><span><b>${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</b></span></div><div class="tp-f">Heures faites au-delà du contrat de la période. Les heures reprises à quelqu'un d'autre (remplacement) comptent toujours, même si la semaine reste sous le contrat.</div>`;
     } else if (kind === 'dues') {
       const inj = PT.injustList(S, id, R.from, R.to);
       t += inj.length ? `<div class="tp-s">Absence non justifiée</div>` + inj.map(x => ln(`${fmtDate(x.date)} ${x.start}–${x.end}`, x.mins)).join('') : '';
