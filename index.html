@@ -1041,9 +1041,11 @@ function planReplacement(S, spec) {
 }
 function applyReplacement(tx, S, spec) {
   const r = replSlots(S, spec); let n = 0;
-  if (spec.absType) tx.put('absences', uid('a'), { empId: spec.ownerId, from: spec.from, to: spec.to, site: null, pole: null, type: spec.absType });
+  const ex = spec.absId && S.absences[spec.absId];
+  if (ex) { if (spec.absType && spec.absType !== (ex.type || 'cp')) tx.put('absences', spec.absId, { ...ex, type: spec.absType }); }
+  else if (spec.absType) tx.put('absences', uid('a'), { empId: spec.ownerId, from: spec.from, to: spec.to, site: null, pole: null, type: spec.absType });
   r.matched.forEach(({ o, gi }) => { setCover(tx, S, o, spec.groups[gi].coverId, false); n++; });
-  tx.log(`Remplacement de ${nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} : ${n} créneau(x) repris${spec.absType ? ' · absence enregistrée' : ''}`);
+  tx.log(`Remplacement de ${nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} : ${n} créneau(x) repris${ex ? ' · absence existante utilisée' : spec.absType ? ' · absence enregistrée' : ''}`);
   return { n, rest: r.rest.length };
 }
 // Heures supplémentaires de remplacement à déclarer : toutes les heures reprises à quelqu'un d'autre (hors échanges),
@@ -3104,19 +3106,19 @@ function replSync() {
   $$('[data-rg]', el).forEach(r => { const g = Q.groups[+r.dataset.rg]; g.coverId = $('.c', r).value; g.days = $('.d', r).value; g.poles = $$('.pl:checked', r).map(x => x.value); });
 }
 // Absences déjà enregistrées dans la fiche (dont congés RH) : en cours, à venir, ou terminées depuis moins de 60 jours
-const replAbsList = id => Object.values(S_().absences || {}).filter(a => a.empId === id && a.from && a.to && a.to >= PT.addDays(PT.today(), -60)).sort((x, y) => x.from.localeCompare(y.from));
-const replAbsKey = a => `${a.from}|${a.to}`;
+const replAbsList = id => Object.entries(S_().absences || {}).map(([k, a]) => ({ ...a, _id: k })).filter(a => a.empId === id && a.from && a.to && a.to >= PT.addDays(PT.today(), -60)).sort((x, y) => x.from.localeCompare(y.from));
+const replAbsKey = a => a._id;
 const replD = (d, y) => { const x = PT.pdate(d); return `${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 3).toLowerCase()}${y ? ' ' + x.getFullYear() : ''}`; };
 const replAbsLabel = a => { const m = { cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre' }[a.type || 'cp'] || 'Absence', t = PT.today(), st = a.from <= t && a.to >= t ? ' · en cours' : a.to < t ? ' · terminée' : '', sc = a.site ? ` · ${a.site} ${poleLabel(a.pole)}` : '';
   return `${m} · du ${replD(a.from)} au ${replD(a.to, 1)}${sc}${a.rhId ? ' (RH)' : ''}${st}`; };
-function replPickAbs(Q) { const L = replAbsList(Q.ownerId); const a = L.find(x => x.to >= PT.today()) || null; if (a) { Q.from = a.from; Q.to = a.to; Q.motif = 'none'; Q.abs = replAbsKey(a); } else { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } }
+function replPickAbs(Q) { const L = replAbsList(Q.ownerId); const a = L.find(x => x.to >= PT.today()) || null; if (a) { Q.from = a.from; Q.to = a.to; Q.motif = a.type || 'cp'; Q.abs = replAbsKey(a); } else { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } }
 function replRender() {
   const Q = ST.repl, el = ST.replEl, E = sortedEmps().filter(e => e.active !== false), pick = sel => `<option value="">— choisir —</option>${empOpts(sel, E)}`;
   const own = Q.ownerId ? emp(Q.ownerId) : null, mine = own ? [...new Set((own.memberships || []).map(m => m.pole))] : [];
   const form = `<p class="small muted sim-help">Qui est absent·e, sur quelle période, et <b>qui reprend quoi</b>. Pour chaque remplaçant·e, choisissez les pôles et les jours repris : par exemple <b>Marion : Accueil, week-ends seulement</b>, puis <b>Nicolas : Restauration</b>. Ce qui n'est repris par personne reste « à remplacer ».</p>
     <div class="sc"><div class="sc-h"><span class="sc-n">Absence</span></div>
       <div><label class="f">Absent·e</label><select id="rp_o" data-a="replRe">${pick(Q.ownerId)}</select></div>
-      ${own ? (() => { const L = replAbsList(own.id); return L.length ? `<div><label class="f">Absence enregistrée dans sa fiche</label><select id="rp_a" data-a="replAbs">${L.map(a => `<option value="${replAbsKey(a)}"${Q.abs === replAbsKey(a) ? ' selected' : ''}>${esc(replAbsLabel(a))}</option>`).join('')}<option value=""${Q.abs ? '' : ' selected'}>Autres dates (saisie manuelle)</option></select>${Q.abs ? '<div class="small muted" style="margin-top:4px">Dates reprises de cette absence : rien n\'est enregistré en double.</div>' : ''}</div>` : `<div class="small muted">Aucune absence enregistrée dans sa fiche : saisis les dates ci-dessous.</div>`; })() : ''}
+      ${own ? (() => { const L = replAbsList(own.id); return L.length ? `<div><label class="f">Absence enregistrée dans sa fiche</label><select id="rp_a" data-a="replAbs">${L.map(a => `<option value="${replAbsKey(a)}"${Q.abs === replAbsKey(a) ? ' selected' : ''}>${esc(replAbsLabel(a))}</option>`).join('')}<option value=""${Q.abs ? '' : ' selected'}>Autres dates (saisie manuelle)</option></select>${Q.abs ? '<div class="small muted" style="margin-top:4px">Dates et motif repris de cette absence, rien n\'est enregistré en double. Si tu changes le motif, l\'absence sera mise à jour.</div>' : ''}</div>` : `<div class="small muted">Aucune absence enregistrée dans sa fiche : saisis les dates ci-dessous.</div>`; })() : ''}
       <div class="sc-dd"><div><label class="f">Du</label><input type="date" id="rp_f" value="${Q.from}" data-a="replDt"></div><div><label class="f">Au</label><input type="date" id="rp_t" value="${Q.to}" data-a="replDt"></div></div>
       <div><label class="f">Motif de l'absence</label><select id="rp_m">${optList(ABS_MOTIFS, Q.motif)}</select></div></div>
     ${Q.groups.map((g, i) => `<div class="sc" data-rg="${i}"><div class="sc-h"><span class="sc-n">Remplaçant·e ${i + 1}</span>${Q.groups.length > 1 ? `<button class="btn ghost icon sm" data-a="replRmG" data-i="${i}" aria-label="Supprimer">✕</button>` : ''}</div>
@@ -3129,11 +3131,11 @@ function replRender() {
     foot: `<button class="btn" data-a="closeModal">Fermer</button>${Q.res && Q.res.plan.nSlots ? '<button class="btn" data-a="replApply">Enregistrer le remplacement</button>' : ''}<button class="btn pri" data-a="replRun">Calculer</button>` });
 }
 ACT.replRe = () => { const Q = ST.repl, was = Q.ownerId; replSync(); if (Q.ownerId !== was) replPickAbs(Q); Q.res = null; replRender(); };
-ACT.replAbs = () => { const Q = ST.repl; replSync(); const v = $('#rp_a', ST.replEl).value; Q.abs = v; if (v) { [Q.from, Q.to] = v.split('|'); Q.motif = 'none'; } else if (Q.motif === 'none') Q.motif = 'cp'; Q.res = null; replRender(); };
-ACT.replDt = () => { const Q = ST.repl; replSync(); if (Q.abs && Q.abs !== `${Q.from}|${Q.to}`) { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } Q.res = null; replRender(); };
+ACT.replAbs = () => { const Q = ST.repl; replSync(); const v = $('#rp_a', ST.replEl).value; Q.abs = v; const a = v && (S_().absences || {})[v]; if (a) { Q.from = a.from; Q.to = a.to; Q.motif = a.type || 'cp'; } else if (Q.motif === 'none') Q.motif = 'cp'; Q.res = null; replRender(); };
+ACT.replDt = () => { const Q = ST.repl; replSync(); const a = Q.abs && (S_().absences || {})[Q.abs]; if (a && (a.from !== Q.from || a.to !== Q.to)) { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } Q.res = null; replRender(); };
 ACT.replAddG = () => { replSync(); ST.repl.groups.push({ coverId: '', poles: [], days: 'all' }); ST.repl.res = null; replRender(); };
 ACT.replRmG = d => { replSync(); ST.repl.groups.splice(+d.i, 1); ST.repl.res = null; replRender(); };
-const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q.from, to: Q.to, groups: Q.groups.filter(g => g.coverId).map(g => ({ coverId: g.coverId, poles: g.poles.slice(), days: g.days })), absType: Q.motif === 'none' ? null : Q.motif }; };
+const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q.from, to: Q.to, groups: Q.groups.filter(g => g.coverId).map(g => ({ coverId: g.coverId, poles: g.poles.slice(), days: g.days })), absType: Q.motif === 'none' ? null : Q.motif, absId: Q.abs || null }; };
 ACT.replRun = () => {
   replSync(); const Q = ST.repl, sp = replSpec();
   if (!sp.ownerId) return toast('Choisis la personne absente');
@@ -3155,13 +3157,13 @@ function replResultHtml() {
     ${p.already ? `<div class="small muted">${p.already} créneau(x) étaient déjà remplacés : ils ne sont pas modifiés.</div>` : ''}
     ${conf.length ? `<div class="warn-box" style="margin:0">⚠ ${conf.length} conflit(s) d'horaire : le·la remplaçant·e travaille déjà à ce moment-là (${[...new Set(conf.map(n => full(emp(n.cover))))].join(', ')}) : ${dts(conf)}.</div>` : ''}
     ${outc.length ? `<div class="warn-box" style="margin:0">⚠ ${outc.length} créneau(x) confiés à quelqu'un <b>hors contrat</b> ce jour-là : ${dts(outc)}.</div>` : ''}
-    <div class="small muted">${spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
+    <div class="small muted">${spec.absId && S_().absences[spec.absId] ? `Absence de ${esc(own.prenom)} déjà enregistrée : <b>${absLabel(spec.absType || S_().absences[spec.absId].type || 'cp')}</b>${spec.absType && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ' (motif mis à jour)' : ''}.` : spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
 }
 ACT.replApply = async () => {
   const R = ST.repl.res; if (!R) return; const { spec, plan: p } = R, S = S_();
   const lines = p.by.map(b => `<li><b>${esc(full(emp(b.coverId)))}</b> : ${b.n} créneau(x), ${PT.fmtH(b.mins)} d'heures supplémentaires</li>`).join('');
   const msg = `Enregistrer ce remplacement dans le vrai planning ?<ul style="margin:8px 0 8px 18px">${lines}</ul>`
-    + `<p class="small">${spec.absType ? `L'absence de <b>${esc(full(emp(spec.ownerId)))}</b> du ${fmtDate(spec.from)} au ${fmtDate(spec.to)} sera enregistrée (${absLabel(spec.absType)}).` : 'Aucune absence ne sera enregistrée.'} Les créneaux repris passent chez les remplaçants. ${p.rest.length ? `${p.rest.length} créneau(x) resteront « à remplacer ». ` : ''}${p.notes.length ? `<b>${p.notes.length} conflit(s) d'horaire</b> subsistent. ` : ''}Vous pourrez tout annuler avec « Annuler cette opération ».</p>`;
+    + `<p class="small">${spec.absId && S_().absences[spec.absId] ? `L'absence existante de <b>${esc(full(emp(spec.ownerId)))}</b> est conservée${spec.absType && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ` (motif changé en ${absLabel(spec.absType)})` : ''}.` : spec.absType ? `L'absence de <b>${esc(full(emp(spec.ownerId)))}</b> du ${fmtDate(spec.from)} au ${fmtDate(spec.to)} sera enregistrée (${absLabel(spec.absType)}).` : 'Aucune absence ne sera enregistrée.'} Les créneaux repris passent chez les remplaçants. ${p.rest.length ? `${p.rest.length} créneau(x) resteront « à remplacer ». ` : ''}${p.notes.length ? `<b>${p.notes.length} conflit(s) d'horaire</b> subsistent. ` : ''}Vous pourrez tout annuler avec « Annuler cette opération ».</p>`;
   if (!(await confirmBox(msg, 'Enregistrer', false))) return;
   let r;
   Store.run((tx, SS) => { r = PT.applyReplacement(tx, SS, spec); }, { undo: `Remplacement de ${PT.nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} (${p.nSlots} créneaux)` });
