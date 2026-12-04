@@ -471,6 +471,15 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
   .rcbar{gap:4px}.rcbar .btn.icon{width:34px;min-width:34px;padding:0}.rcbar .btn.sm{padding:0 6px;font-size:11px;min-width:36px}}
 @media(max-width:860px){.wk{grid-template-columns:34px repeat(7,minmax(84px,1fr));min-width:622px}.wk-axis span{right:3px;font-size:9px}.wk-day{padding:6px 2px}.wk-day .n{font-size:16px}.wk-day .d{font-size:9px;letter-spacing:0}.wk-day .add{display:none}}
 button[data-a=toggleMenu]{position:relative}.rhdot{position:absolute;top:7px;right:calc(50% - 20px);width:10px;height:10px;border-radius:50%;background:var(--warn,#fbbf24);box-shadow:0 0 0 2px var(--surface,#0e131c)}
+
+.tpacc{margin:8px 0;border:1px solid var(--line,rgba(255,255,255,.1));border-radius:10px;overflow:hidden}
+.tpacc button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;color:inherit;font:inherit;cursor:pointer}
+.tps-h{padding:11px 12px;background:rgba(255,255,255,.04)!important;border-top:1px solid var(--line,rgba(255,255,255,.08))!important} .tps:first-child .tps-h{border-top:0!important}
+.tpp-h{padding:9px 12px 9px 26px;color:var(--muted,#9aa4b2)!important} .tpa{width:12px;font-style:normal;opacity:.8}
+.tpp-b{padding:0 8px 6px 40px}
+.tpi{padding:8px 10px!important;border-radius:8px!important;flex-wrap:wrap} .tpi span{opacity:.85} .tpi small{margin-left:auto;opacity:.65}
+.tpi:hover{background:rgba(255,255,255,.06)!important} .tpi.on{background:rgba(94,234,212,.16)!important;box-shadow:inset 0 0 0 1px rgba(94,234,212,.5)}
+.tpcur{margin-bottom:8px;color:var(--muted,#9aa4b2)}
 </style>
 </head>
 <body>
@@ -2032,7 +2041,7 @@ ACT.editEmp = (d, t, ev) => {
     shifts: Object.values(S.shifts).filter(s => s.empId === e.id).sort((a, b) => a.day - b.day || PT.t2m(a.start) - PT.t2m(b.start)).map(s => ({ ...s, cycle: PT.cycleToValue(s.cycle) })),
     absences: Object.values(S.absences).filter(a => a.empId === e.id).map(a => ({ ...a })) });
 };
-function openEmp(draft) { ST.emp = draft; ST.empEl = openModal({ title: '', body: '', cls: 'lg' }); empRender(); }
+function openEmp(draft) { ST.emp = draft; ST.tplOpen = null; ST.tplSel = null; ST.empEl = openModal({ title: '', body: '', cls: 'lg' }); empRender(); }
 function empSync() {
   const el = ST.empEl, D = ST.emp; if (!el) return;
   if ($('#ef_nom', el)) {   // onglet Identité affiché
@@ -2076,17 +2085,25 @@ function empRender() {
     })).map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join(''); };
     const tpls = Object.values(S_().settings.templates || {}).sort((a, b) => (a.site + a.pole + a.name).localeCompare(b.site + b.pole + b.name));
     const mine = D.memberships.map(m => `${m.site}|${m.pole}`);
-    // Liste groupée : postes de la personne d'abord, puis le reste ; site → pôle → heure de début
-    const pr = p => ['ACCUEIL', 'RESTAURATION', 'EVENEMENT'].indexOf(p) < 0 ? 9 : ['ACCUEIL', 'RESTAURATION', 'EVENEMENT'].indexOf(p), isMine = t => mine.includes(`${t.site}|${t.pole}`);
-    const ord = tpls.slice().sort((a, b) => (isMine(b) - isMine(a)) || PT.SITES.indexOf(a.site) - PT.SITES.indexOf(b.site) || pr(a.pole) - pr(b.pole) || a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
+    // Shifts types en accordéon : site → pôle → shift. Par défaut seul le site des filtres est déplié
+    const T = S_().settings.templates || {}, poleOrd = ['ACCUEIL', 'RESTAURATION', 'EVENEMENT'], pr = p => poleOrd.indexOf(p) < 0 ? 9 : poleOrd.indexOf(p);
+    const ord = tpls.slice().sort((a, b) => PT.SITES.indexOf(a.site) - PT.SITES.indexOf(b.site) || pr(a.pole) - pr(b.pole) || a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
     const dl = t => daysLabel(t.days).replace(/ /g, ', ');
-    const optOf = t => `<option value="${t.id}"${t.id === ST.tplSel ? ' selected' : ''}>${esc(t.name)} ${t.start}–${t.end} · ${esc(dl(t))}</option>`;
-    const grp = list => { const g = []; list.forEach(t => { const k = `${t.site}|${t.pole}`, l = g[g.length - 1]; if (l && l.k === k) l.items.push(t); else g.push({ k, t, items: [t] }); }); return g.map(x => `<optgroup label="${esc(placeLabel(x.t.site, x.t.pole))}">${x.items.map(optOf).join('')}</optgroup>`).join(''); };
-    const mineL = ord.filter(isMine), othL = ord.filter(t => !isMine(t));
-    const tplOpts = mineL.length && othL.length ? `<option disabled>── Postes de ${esc(D.prenom || 'cette personne')} ──</option>${grp(mineL)}<option disabled>── Autres postes ──</option>${grp(othL)}` : grp(ord);
-    const curT = (S_().settings.templates || {})[ST.tplSel] || ord[0];
+    const siteDef = (V.site || []).find(x => ord.some(t => t.site === x)) || (D.memberships.find(m => ord.some(t => t.site === m.site)) || {}).site || (ord[0] || {}).site;
+    const poleDef = ((V.pole || []).find(x => ord.some(t => t.site === siteDef && t.pole === x))) || (D.memberships.find(m => m.site === siteDef && ord.some(t => t.site === siteDef && t.pole === m.pole)) || {}).pole || (ord.find(t => t.site === siteDef) || {}).pole;
+    const curT = T[ST.tplSel] || ord.find(t => t.site === siteDef && t.pole === poleDef) || ord[0];
+    if (curT) ST.tplSel = curT.id;
+    if (!ST.tplOpen) { ST.tplOpen = {}; if (siteDef) ST.tplOpen[siteDef] = 1; if (curT) { ST.tplOpen[curT.site] = 1; ST.tplOpen[`${curT.site}|${curT.pole}`] = 1; } }
+    const op = k => !!ST.tplOpen[k], arrow = o => `<i class="tpa">${o ? '▾' : '▸'}</i>`;
+    const tplAcc = `<div class="tpacc">${PT.SITES.filter(si => ord.some(t => t.site === si)).map(si => {
+      const inSite = ord.filter(t => t.site === si), poles = [...new Set(inSite.map(t => t.pole))];
+      return `<div class="tps"><button class="tps-h" data-a="tplTog" data-k="${si}">${arrow(op(si))}<b>${esc(si)}</b><span class="muted small">${inSite.length} shift${inSite.length > 1 ? 's' : ''}</span></button>
+        <div class="tps-b${op(si) ? '' : ' hide'}">${poles.map(po => { const k = `${si}|${po}`, its = inSite.filter(t => t.pole === po);
+          return `<button class="tpp-h" data-a="tplTog" data-k="${k}">${arrow(op(k))}${esc(poleLabel(po))}<span class="muted small">${its.length}</span></button>
+          <div class="tpp-b${op(k) ? '' : ' hide'}">${its.map(t => `<button class="tpi${curT && t.id === curT.id ? ' on' : ''}" data-a="tplSel" data-id="${t.id}"><b>${esc(t.name)}</b><span>${t.start}–${t.end}</span><small>${esc(dl(t))}</small></button>`).join('')}</div>`; }).join('')}</div></div>`; }).join('')}</div>`;
+    const selTxt = t => t ? `${esc(placeLabel(t.site, t.pole))} — ${esc(t.name)} ${t.start}–${t.end} · ${esc(dl(t))}` : '';
     const tplBox = `<div class="card tplbox" style="margin-bottom:12px"><b>Ajouter depuis un shift type</b>${tpls.length ? `
-      <select id="tp_t" data-a="empTplPick" style="margin:8px 0">${tplOpts}</select>
+      <input type="hidden" id="tp_t" value="${curT ? curT.id : ''}">${tplAcc}<div class="small tpcur" id="tp_cur">${curT ? 'Sélection : <b>' + selTxt(curT) + '</b>' : ''}</div>
       <div class="dayck">${PT.DAYS3.map((n, k) => `<label><input type="checkbox" class="tp-d" value="${k}"${(!curT || !curT.days || !curT.days.length || curT.days.includes(k)) ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div>
       <div class="row wrap" style="margin-top:8px"><select id="tp_c" style="flex:1;min-width:160px">${PT.CYCLE_OPTIONS.map(c => `<option value="${c.v}">${c.l}</option>`).join('')}</select><button class="btn pri" data-a="empApplyTpl">Ajouter</button></div>`
       : '<div class="small muted" style="margin-top:6px">Aucun shift type défini. Crée-les une fois dans ⋯ › Réglages › Shifts types, puis attribue-les ici en quelques clics.</div>'}</div>`;
@@ -2115,7 +2132,8 @@ ACT.empTab = d => { empSync(); ST.empTab = d.t; empRender(); };
 ACT.empColor = d => { empSync(); ST.emp.color = d.c; empRender(); };
 ACT.empAddMs = () => { empSync(); ST.emp.memberships.push({ site: 'BE1', pole: 'ACCUEIL', poste: '' }); empRender(); };
 ACT.empRmMs = d => { empSync(); ST.emp.memberships.splice(+d.i, 1); empRender(); };
-ACT.empTplPick = (d, t) => { const tp = (S_().settings.templates || {})[t.value]; if (!tp) return; ST.tplSel = tp.id; $$('.tp-d', ST.empEl).forEach(c => { c.checked = !tp.days || !tp.days.length || tp.days.includes(+c.value); }); };
+ACT.tplTog = (d, t) => { ST.tplOpen = ST.tplOpen || {}; const o = !ST.tplOpen[d.k]; ST.tplOpen[d.k] = o ? 1 : 0; const b = t.nextElementSibling; if (b) b.classList.toggle('hide', !o); const a = t.querySelector('.tpa'); if (a) a.textContent = o ? '▾' : '▸'; };
+ACT.tplSel = (d, t) => { const tp = (S_().settings.templates || {})[d.id]; if (!tp) return; ST.tplSel = tp.id; $$('.tpi', ST.empEl).forEach(x => x.classList.toggle('on', x === t)); $('#tp_t', ST.empEl).value = tp.id; const dl = daysLabel(tp.days).replace(/ /g, ', '); $('#tp_cur', ST.empEl).innerHTML = `Sélection : <b>${esc(placeLabel(tp.site, tp.pole))} — ${esc(tp.name)} ${tp.start}–${tp.end} · ${esc(dl)}</b>`; $$('.tp-d', ST.empEl).forEach(c => { c.checked = !tp.days || !tp.days.length || tp.days.includes(+c.value); }); };
 ACT.empApplyTpl = () => {
   empSync(); const el = ST.empEl, t = (S_().settings.templates || {})[$('#tp_t', el).value], days = $$('.tp-d:checked', el).map(c => +c.value), cyc = $('#tp_c', el).value;
   if (!t) return toast('Choisis un shift type');
