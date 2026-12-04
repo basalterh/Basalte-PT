@@ -596,6 +596,13 @@ function inContract(S, empId, date) {
 
 /* ── 1.9 Rotation week-end sans fin : les week-ends sont créés au fil du temps ── */
 const WK_HORIZON_DAYS = 182;
+// Durée de génération d'une rotation : cfg.horizon = { m: n } (fenêtre de n mois, prolongée automatiquement) ou { until: date } (date fixe, jamais prolongée) ; sans réglage : 6 mois
+function wkHorizon(cfg, tod) {
+  const h = cfg && cfg.horizon;
+  if (h && h.until) return h.until;
+  if (h && h.m) { const x = pdate(tod); return dstr(new Date(x.getFullYear(), x.getMonth() + h.m, x.getDate())); }
+  return addDays(tod, WK_HORIZON_DAYS);
+}
 function weekendFill(S, tx, cfg, from, to, only) {
   const rot = (cfg.rotation || []).filter(id => S.employees[id]); if (!rot.length || !cfg.startDate) return 0;
   let sat = cfg.startDate; while (dow(sat) !== 5) sat = addDays(sat, 1);
@@ -618,9 +625,9 @@ function weekendFill(S, tx, cfg, from, to, only) {
 }
 // CDD prolongé (ou début avancé) : crée les week-ends de la rotation tombés dans les dates ajoutées
 function weekendRefill(S, tx, empId, from, to) {
-  const only = { empId, n: 0 }, hz = addDays(today(), WK_HORIZON_DAYS);
+  const only = { empId, n: 0 };
   Object.values(S.weekends || {}).filter(c => (c.rotation || []).includes(empId) && c.startDate).forEach(c => {
-    const end = c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7), lim = to && to < end ? to : end;
+    const hz = wkHorizon(c, today()), end = c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7), lim = to && to < end ? to : end;
     if (from <= lim) weekendFill(S, tx, c, from, lim < hz ? lim : hz, only);
   });
   return only.n;
@@ -632,13 +639,11 @@ function weekendRefillContract(S, tx, empId, oldFrom, oldTo, newFrom, newTo) {
   return n;
 }
 function weekendPending(S, today) {
-  const hz = addDays(today, WK_HORIZON_DAYS);
-  return Object.values(S.weekends || {}).filter(c => (c.rotation || []).length && c.startDate && (c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7)) < hz);
+  return Object.values(S.weekends || {}).filter(c => (c.rotation || []).length && c.startDate && (c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7)) < wkHorizon(c, today));
 }
 function weekendTopUp(S, tx, today) {
-  const hz = addDays(today, WK_HORIZON_DAYS);
   weekendPending(S, today).forEach(c => {
-    const from = addDays(c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7), 1);
+    const hz = wkHorizon(c, today), from = addDays(c.generatedUntil || addDays(c.startDate, (c.weeks || 12) * 7), 1);
     weekendFill(S, tx, c, from, hz);
     tx.put('weekends', `${c.site}_${c.pole}`, { ...c, generatedUntil: hz });
   });
@@ -1157,7 +1162,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, absKind, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, absKind, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -2137,7 +2142,8 @@ function loadWeekend() {
   const c = S_().weekends[`${ST.wk.site}_${ST.wk.pole}`] || {};
   const sat = PT.addDays(PT.today(), (5 - PT.dow(PT.today()) + 7) % 7 || 7);
   Object.assign(ST.wk, { sam: c.sam !== false, dim: c.dim !== false, samStart: c.samStart || '09:00', samEnd: c.samEnd || '17:00', dimStart: c.dimStart || '09:00', dimEnd: c.dimEnd || '17:00',
-    startDate: c.startDate || sat, weeks: c.weeks || 12, rotation: [...(c.rotation || [])] });
+    startDate: c.startDate || sat, weeks: c.weeks || 12, rotation: [...(c.rotation || [])],
+    hz: c.horizon && c.horizon.until ? 'date' : String((c.horizon && c.horizon.m) || (c.id || c.startDate ? 6 : 12)), hzDate: (c.horizon && c.horizon.until) || PT.dstr(new Date(PT.pdate(PT.today()).getFullYear(), 11, 31)) });
 }
 function weekendList() {
   const W = ST.wk; if (!W.rotation.length || !W.startDate) return [];
@@ -2148,6 +2154,7 @@ function weekendSync() {
   const el = ST.wkEl, W = ST.wk; if (!$('#wk_sd', el)) return;
   W.sam = $('#wk_sam', el).checked; W.dim = $('#wk_dim', el).checked; W.samStart = $('#wk_ss', el).value; W.samEnd = $('#wk_se', el).value;
   W.dimStart = $('#wk_ds', el).value; W.dimEnd = $('#wk_de', el).value; W.startDate = $('#wk_sd', el).value;
+  W.hz = $('#wk_hz', el).value; W.hzDate = $('#wk_hd', el).value || W.hzDate;
 }
 function weekendRender() {
   const W = ST.wk, S = S_(), list = weekendList();
@@ -2156,16 +2163,19 @@ function weekendRender() {
     <div class="row wrap"><label class="row"><input type="checkbox" id="wk_sam" ${W.sam ? 'checked' : ''}> Samedi</label><select id="wk_ss" style="width:96px">${timeOpts(W.samStart)}</select>→<select id="wk_se" style="width:96px">${timeOpts(W.samEnd)}</select>
       <label class="row" style="margin-left:12px"><input type="checkbox" id="wk_dim" ${W.dim ? 'checked' : ''}> Dimanche</label><select id="wk_ds" style="width:96px">${timeOpts(W.dimStart)}</select>→<select id="wk_de" style="width:96px">${timeOpts(W.dimEnd)}</select></div>
     <div class="row" style="margin-top:12px"><div class="grow fg"><label class="f">Premier week-end (date)</label><input type="date" id="wk_sd" value="${W.startDate}"></div>
-      <div class="grow fg"><label class="f">Durée</label><div class="small muted" style="padding:12px 0">Sans fin : les week-ends se créent automatiquement. Après la fin d'un CDD, ses week-ends restent vides à combler, sans décaler la rotation.</div></div></div>
+      <div class="grow fg"><label class="f">Générer les week-ends sur</label><select id="wk_hz" data-a="wkHz">${optList([['3', '3 mois'], ['6', '6 mois'], ['12', '1 an'], ['24', '2 ans'], ['date', 'Jusqu\'à une date précise']], W.hz)}</select>
+        <input type="date" id="wk_hd" value="${W.hzDate}" style="margin-top:6px${W.hz === 'date' ? '' : ';display:none'}"></div></div>
+    <div class="small muted" style="margin:-4px 0 8px">${W.hz === 'date' ? 'Les week-ends sont créés jusqu\'à cette date, puis plus rien n\'est ajouté.' : `Les week-ends sont créés sur ${W.hz === '12' ? '1 an' : W.hz === '24' ? '2 ans' : W.hz + ' mois'} à partir d'aujourd'hui, puis la période se prolonge automatiquement.`} Un CDD n'a jamais de week-end après la fin de son contrat : ses tours restent vides, « à remplacer », sans décaler la rotation.</div>
     <label class="f">Ordre de rotation</label>
     ${W.rotation.map((id, i) => `<div class="pick"><span class="muted tiny" style="width:16px">${i + 1}</span><span class="dot" style="background:${emp(id) ? emp(id).color : '#999'}"></span><span class="grow">${esc(full(emp(id)))}</span>
       <button class="x" data-a="wkMove" data-i="${i}" data-n="-1">↑</button><button class="x" data-a="wkMove" data-i="${i}" data-n="1">↓</button><button class="x" data-a="wkRm" data-i="${i}">✕</button></div>`).join('')}
     <select id="wk_add" data-a="wkAdd"><option value="">+ Ajouter une personne…</option>${empOpts('', sortedEmps().filter(e => e.active !== false && !W.rotation.includes(e.id)))}</select>
-    ${list.length ? `<div class="small muted" style="margin:12px 0 4px">Aperçu</div>${list.slice(0, 12).map(w => `<div class="small row" style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="dot" style="background:${emp(w.empId).color}"></span><span class="grow">${esc(full(emp(w.empId)))}</span><span class="muted">${fmtDate(w.sam)}${W.sam && W.dim ? ' + ' : ''}</span></div>`).join('')}${list.length > 12 ? `<div class="small muted">… et ${list.length - 12} autres</div>` : ''}` : ''}
+    ${list.length ? `<div class="small muted" style="margin:12px 0 4px">Aperçu</div>${list.slice(0, 12).map(w => `<div class="small row" style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="dot" style="background:${emp(w.empId).color}"></span><span class="grow">${esc(full(emp(w.empId)))}</span><span class="muted">${fmtDate(w.sam)}${W.sam && W.dim ? ' + ' : ''}</span>${emp(w.empId) && emp(w.empId).contractTo && emp(w.empId).contractTo < w.sam ? '<span class="chip bad" style="margin-left:6px">hors contrat · à remplacer</span>' : ''}</div>`).join('')}${list.length > 12 ? `<div class="small muted">… et ${list.length - 12} autres</div>` : ''}` : ''}
     <div class="info-box" style="margin-top:12px">Appliquer remplace la rotation précédente de ce site/pôle à partir de la date de départ. Les remplacements déjà faits sur ces week-ends sont conservés.</div>`,
     foot: '<button class="btn pri" data-a="wkApply">Appliquer la rotation</button>' });
 }
 ACT.wkPlace = () => { weekendSync(); const el = ST.wkEl; ST.wk.site = $('#wk_site', el).value; ST.wk.pole = $('#wk_pole', el).value; const keep = { ...ST.wk }; loadWeekend(); weekendRender(); };
+ACT.wkHz = () => { weekendSync(); weekendRender(); };
 ACT.wkAdd = (d, t) => { if (!t.value) return; weekendSync(); ST.wk.rotation.push(t.value); weekendRender(); };
 ACT.wkRm = d => { weekendSync(); ST.wk.rotation.splice(+d.i, 1); weekendRender(); };
 ACT.wkMove = d => { weekendSync(); const r = ST.wk.rotation, i = +d.i, j = i + +d.n; if (j < 0 || j >= r.length) return; [r[i], r[j]] = [r[j], r[i]]; weekendRender(); };
@@ -2173,15 +2183,16 @@ ACT.wkApply = () => {
   weekendSync(); const W = ST.wk, S = S_(), list = weekendList();
   if (!list.length) return toast('Ajoute au moins une personne');
   if (!W.sam && !W.dim) return toast('Coche samedi et/ou dimanche');
-  let conflicts = 0; const hz = PT.addDays(PT.today(), PT.WK_HORIZON_DAYS);
+  if (W.hz === 'date' && (!W.hzDate || W.hzDate < W.startDate)) return toast('La date de fin doit être après le premier week-end');
+  const horizon = W.hz === 'date' ? { until: W.hzDate } : { m: +W.hz || 6 }, hz = PT.wkHorizon({ horizon }, PT.today()); let conflicts = 0;
   Store.run((tx) => {
     Object.values(S.extras).filter(x => x.tag === 'weekend' && x.site === W.site && x.pole === W.pole && x.date >= W.startDate).forEach(x => tx.del('extras', x.id));
-    const cfg = { site: W.site, pole: W.pole, sam: W.sam, dim: W.dim, samStart: W.samStart, samEnd: W.samEnd, dimStart: W.dimStart, dimEnd: W.dimEnd, startDate: W.startDate, weeks: W.weeks || 12, rotation: [...W.rotation], generatedUntil: hz };
+    const cfg = { site: W.site, pole: W.pole, sam: W.sam, dim: W.dim, samStart: W.samStart, samEnd: W.samEnd, dimStart: W.dimStart, dimEnd: W.dimEnd, startDate: W.startDate, weeks: W.weeks || 12, rotation: [...W.rotation], horizon, generatedUntil: hz };
     conflicts = PT.weekendFill(S, tx, cfg, W.startDate, hz);
     tx.put('weekends', `${W.site}_${W.pole}`, cfg);
-    tx.log(`Rotation week-end appliquée (sans fin) : ${W.site} ${poleLabel(W.pole)}, ${W.rotation.length} personne(s) à partir du ${W.startDate}`);
+    tx.log(`Rotation week-end appliquée jusqu'au ${hz} : ${W.site} ${poleLabel(W.pole)}, ${W.rotation.length} personne(s) à partir du ${W.startDate}`);
 }, { undo: `Rotation week-end ${W.site} ${poleLabel(W.pole)} à partir du ${W.startDate}` });
-  ST.wkEl.remove(); toast(conflicts ? `Rotation appliquée — ⚠ ${conflicts} conflit(s) d'horaire à vérifier` : 'Rotation appliquée, elle continue sans fin', 4500); render();
+  ST.wkEl.remove(); toast(conflicts ? `Rotation appliquée jusqu'au ${fmtDate(hz)} — ⚠ ${conflicts} conflit(s) d'horaire à vérifier` : `Rotation appliquée jusqu'au ${fmtDate(hz)}`, 4500); render();
 };
 
 /* ── Nouveau planning à une date (arrêter / remplacer des shifts en masse) ── */
