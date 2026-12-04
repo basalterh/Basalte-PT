@@ -815,7 +815,7 @@ function calcPeriod(S, empId, from, to, basis) {
   contrat = Math.round(contrat);
   const h = hours(S, empId, from, to), lv = leaveMins(S, empId, from, to), abs = absentOwn(S, empId, from, to);
   const reelles = h.total - abs + lv.mins, rendre = h.dues || 0, sup = Math.max(0, reelles - contrat), manque = Math.max(0, contrat - reelles), dues = manque + rendre;
-  return { contrat, reelles, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, manque, dues, sup, total: sup - dues };
+  return { contrat, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, manque, dues, sup, total: sup - dues };
 }
 // Rapport semaine par semaine : travaillées, seuil, heures supp
 function weeklyReport(S, empId, from, to) {
@@ -2400,8 +2400,8 @@ function rcRows() {
   const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps();
   return list.map(e => ({ e, c: PT.calcPeriod(S, e.id, from, to, bs) })).filter(r => r.c);
 }
-const rcSum = rows => rows.reduce((a, r) => { Object.keys(a).forEach(k => a[k] += r.c[k] || 0); return a; }, { contrat: 0, reelles: 0, sup: 0, dues: 0, total: 0 });
-const rcSig = n => n ? PT.fmtHs(n) : '—';
+const rcSum = rows => rows.reduce((a, r) => { Object.keys(a).forEach(k => a[k] += r.c[k] || 0); return a; }, { contrat: 0, reelles: 0, ecart: 0, rendre: 0, sup: 0, dues: 0, total: 0 });
+const rcSig = n => n > 0 ? '+' + PT.fmtH(n) : n < 0 ? PT.fmtHs(n) : '—';
 const rcCls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 function rcLabel() {
   const R = ST.rc, a = PT.pdate(R.from), b = PT.pdate(R.to), dm = x => x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
@@ -2428,19 +2428,20 @@ function rcBanner(ids) {
   const S = S_(), no = ids.map(id => S.employees[id]).filter(e => e && !e.contractMonthMins);
   return no.length ? `<div class="banner warn" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--warn,#e8b03a);border-radius:10px;font-size:13px">⚠ Heures par mois pas encore reprises dans PT pour ${no.map(e => esc(e.prenom + ' ' + e.nom)).join(', ')} : seuil mensuel calculé automatiquement (heures/semaine × 52 ÷ 12). Si RH les renseigne déjà, lancez la synchronisation et cochez « Heures / mois ». <button class="btn sm" data-a="openRh" style="margin-left:6px">Synchroniser avec RH</button></div>` : '';
 }
-const rcNote = () => `<p class="small muted" style="margin-top:10px">« Contrat » = heures du contrat sur la période (${rcBasis() === 'month' ? 'heures du mois, au prorata si le contrat commence ou finit en cours de mois' : 'heures par semaine au prorata des jours choisis'}). « Réelles » = heures faites (créneaux non remplacés + créneaux pris à d'autres + congés : un jour de congé, lundi→samedi, compte heures/semaine ÷ 6). « Sup. » = réelles au-dessus du contrat. « Dues » = heures non faites par rapport au contrat + heures d'un échange non rendues. « Total » = Sup. − Dues.</p>`;
+const rcNote = () => `<div class="small muted" style="margin-top:10px;line-height:1.5"><p><b>Écart n'est pas une heure sup. ni une heure due.</b> En contrat annualisé, un mois de 31 jours ou avec 5 vendredis donne plus d'heures qu'un mois de 28 jours, sans que la personne fasse plus que son planning : ces écarts se compensent sur l'année. Les vraies heures sup. ou dues se lisent dans la vue <b>Année</b>.</p>
+  <p>« Contrat » = ${rcBasis() === 'month' ? 'heures du mois (au prorata si le contrat commence ou finit en cours de mois)' : 'heures par semaine au prorata des jours choisis'}. « Réelles » = heures faites (créneaux non remplacés + pris à d'autres + congés : un jour de congé, lundi→samedi, compte heures/semaine ÷ 6). « Écart » = réelles − contrat. « À rendre » = heures d'un échange non rendues. « Total » = écart − à rendre.</p></div>`;
 function recapHtml() {
   const R = ST.rc;
   if (R.preset === 'year') return yearHtml();
   const rows = rcRows(), tot = rcSum(rows);
   return `<div class="pad">${rcHead()}
     ${rcBasis() === 'month' ? rcBanner(rows.map(r => r.e.id)) : ''}
-    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Sup.</th><th class="num">Dues</th><th class="num">Total</th></tr></thead><tbody>
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Personne</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Écart</th><th class="num">À rendre</th><th class="num">Total</th></tr></thead><tbody>
     ${rows.map(r => `<tr class="cl" data-a="rcDetail" data-id="${r.e.id}"><td class="rcn"><span class="dot" style="background:${r.e.color}"></span> <span class="nf">${esc(full(r.e))}</span><span class="ns">${esc(short(r.e))}</span></td>
       <td class="num" data-tip="ctr|${r.e.id}">${PT.fmtH(r.c.contrat)}</td><td class="num" data-tip="reel|${r.e.id}"><b>${PT.fmtH(r.c.reelles)}</b></td>
-      <td class="num ${r.c.sup ? 'over' : ''}" data-tip="sup|${r.e.id}">${r.c.sup ? '+' + PT.fmtH(r.c.sup) : '—'}</td><td class="num ${r.c.dues ? 'neg' : ''}" data-tip="dues|${r.e.id}">${r.c.dues ? PT.fmtH(r.c.dues) : '—'}</td>
-      <td class="num ${rcCls(r.c.total)}" data-tip="total|${r.e.id}"><b>${rcSig(r.c.total)}</b></td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num over">${tot.sup ? '+' + PT.fmtH(tot.sup) : '—'}</td><td class="num ${tot.dues ? 'neg' : ''}">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td class="num ${rcCls(tot.total)}"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
+      <td class="num" data-tip="ecart|${r.e.id}">${rcSig(r.c.ecart)}</td><td class="num ${r.c.rendre ? 'neg' : ''}" data-tip="rendre|${r.e.id}">${r.c.rendre ? PT.fmtH(r.c.rendre) : '—'}</td>
+      <td class="num" data-tip="total|${r.e.id}"><b>${rcSig(r.c.total)}</b></td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num">${rcSig(tot.ecart)}</td><td class="num ${tot.rendre ? 'neg' : ''}">${tot.rendre ? PT.fmtH(tot.rendre) : '—'}</td><td class="num"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
     ${rcNote()}</div>`;
 }
 // Vue Année : une personne, mois par mois
@@ -2449,19 +2450,24 @@ function yearMonths(id) {
   return PT.monthsOf(R.from, R.to).map(m => ({ m, c: PT.calcPeriod(S, id, m.from, m.to, 'month') })).filter(x => x.c);
 }
 function yearHtml() {
-  const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps(), R = ST.rc;
+  const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps(), R = ST.rc, S = S_();
   if (!list.length) return `<div class="pad">${rcHead()}<div class="empty">Aucune personne.</div></div>`;
   if (!list.some(e => e.id === R.empId)) R.empId = list[0].id;
-  const e = emp(R.empId), ms = yearMonths(e.id), tot = rcSum(ms);
+  const e = emp(R.empId), ms = yearMonths(e.id), bil = PT.calcPeriod(S, e.id, R.from, R.to, 'month');
+  let cum = 0;
+  const rowsH = ms.map(({ m, c }) => { cum += c.total; return `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num">${c.contrat ? PT.fmtH(c.contrat) : '—'}</td><td class="num"><b>${c.reelles ? PT.fmtH(c.reelles) : '—'}</b>${c.leave ? ` <span class="muted small">(dont congés ${PT.fmtH(c.leave)})</span>` : ''}</td>
+      <td class="num">${rcSig(c.ecart)}</td><td class="num ${rcCls(cum)}"><b>${rcSig(cum)}</b></td></tr>`; }).join('');
   return `<div class="pad">${rcHead()}
     <div class="row wrap" style="margin-bottom:12px"><select data-a="rcEmp" style="max-width:260px">${list.map(x => `<option value="${x.id}"${x.id === R.empId ? ' selected' : ''}>${esc(full(x))}</option>`).join('')}</select>
-      <span class="chip">Contrat : ${PT.fmtH(PT.thresholdMins(S_(), e))}/sem. · ${PT.fmtH(PT.monthMins(S_(), e))}/mois</span></div>
+      <span class="chip">Contrat : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span></div>
     ${rcBanner([e.id])}
-    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Mois</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Sup.</th><th class="num">Dues</th><th class="num">Total</th></tr></thead><tbody>
-    ${ms.map(({ m, c }) => `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num">${c.contrat ? PT.fmtH(c.contrat) : '—'}</td><td class="num"><b>${c.reelles ? PT.fmtH(c.reelles) : '—'}</b>${c.leave ? ` <span class="muted small">(dont congés ${PT.fmtH(c.leave)})</span>` : ''}</td>
-      <td class="num ${c.sup ? 'over' : ''}">${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</td><td class="num ${c.dues ? 'neg' : ''}">${c.dues ? PT.fmtH(c.dues) : '—'}</td><td class="num ${rcCls(c.total)}"><b>${rcSig(c.total)}</b></td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td class="num">${PT.fmtH(tot.contrat)}</td><td class="num"><b>${PT.fmtH(tot.reelles)}</b></td><td class="num over">${tot.sup ? '+' + PT.fmtH(tot.sup) : '—'}</td><td class="num ${tot.dues ? 'neg' : ''}">${tot.dues ? PT.fmtH(tot.dues) : '—'}</td><td class="num ${rcCls(tot.total)}"><b>${rcSig(tot.total)}</b></td></tr></tbody></table></div>
-    ${rcNote()}<p class="small muted">Le total de l'année additionne les mois : Sup. et Dues sont comptés mois par mois, et la colonne Total est l'écart net sur l'année.</p></div>`;
+    <div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="muted small" style="margin-bottom:6px">Bilan de l'année (période de référence)</div>
+      <div class="row wrap" style="gap:18px"><div>Contrat <b>${PT.fmtH(bil.contrat)}</b></div><div>Réelles <b>${PT.fmtH(bil.reelles)}</b></div>
+      <div class="${bil.sup ? 'pos' : ''}">Heures sup. <b>${bil.sup ? '+' + PT.fmtH(bil.sup) : '—'}</b></div><div class="${bil.dues ? 'neg' : ''}">Heures dues <b>${bil.dues ? PT.fmtH(bil.dues) : '—'}</b></div></div></div>
+    <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Mois</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Écart</th><th class="num">Cumul</th></tr></thead><tbody>
+    ${rowsH}
+    <tr><td><b>Année</b></td><td class="num">${PT.fmtH(bil.contrat)}</td><td class="num"><b>${PT.fmtH(bil.reelles)}</b></td><td class="num">${rcSig(bil.ecart)}</td><td class="num ${rcCls(bil.total)}"><b>${rcSig(bil.total)}</b></td></tr></tbody></table></div>
+    ${rcNote()}<p class="small muted">« Cumul » = écart cumulé depuis le début de l'année, après les heures d'échange à rendre : il s'approche de zéro en décembre si le planning suit le contrat. Les mois à venir sont calculés d'après le planning.</p></div>`;
 }
 ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
@@ -2475,8 +2481,8 @@ ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.r
 ACT.rcCsv = () => {
   const f = n => (n / 60).toFixed(2).replace('.', ','), R = ST.rc;
   let csv;
-  if (R.preset === 'year') { const e = emp(R.empId) || visibleEmps()[0]; csv = ['Mois;Contrat;Reelles;Sup;Dues;Total'].concat(yearMonths(e.id).map(({ m, c }) => [m.ym, f(c.contrat), f(c.reelles), f(c.sup), f(c.dues), f(c.total)].join(';'))).join('\n'); }
-  else csv = ['Personne;Contrat;Reelles;Sup;Dues;Total'].concat(rcRows().map(r => [full(r.e), f(r.c.contrat), f(r.c.reelles), f(r.c.sup), f(r.c.dues), f(r.c.total)].join(';'))).join('\n');
+  if (R.preset === 'year') { const e = emp(R.empId) || visibleEmps()[0]; let cum = 0; csv = ['Mois;Contrat;Reelles;Ecart;Cumul'].concat(yearMonths(e.id).map(({ m, c }) => { cum += c.total; return [m.ym, f(c.contrat), f(c.reelles), f(c.ecart), f(cum)].join(';'); })).join('\n'); }
+  else csv = ['Personne;Contrat;Reelles;Ecart;A rendre;Total'].concat(rcRows().map(r => [full(r.e), f(r.c.contrat), f(r.c.reelles), f(r.c.ecart), f(r.c.rendre), f(r.c.total)].join(';'))).join('\n');
   fileDownload(`recap_${R.from}_${R.to}.csv`, '\ufeff' + csv, 'text/csv');
 };
 ACT.rcDetail = d => {
@@ -2808,14 +2814,14 @@ function pdfPlan(doc, from, to, scope) {
 function pdfRecap(doc, from, to, scope) {
   const saved = ST.rc.from, savedT = ST.rc.to; ST.rc.from = from; ST.rc.to = to; const rows = rcRows(); ST.rc.from = saved; ST.rc.to = savedT;
   pdfHead(doc, `Récapitulatif des heures - ${fmtDate(from)} au ${fmtDate(to)}`, scope);
-  const cols = [['Personne', 87], ['Contrat', 38], ['Reelles', 38], ['Sup.', 38], ['Dues', 38], ['Total', 38]];
+  const yr = ST.rc.preset === 'year', cols = [['Personne', 87], ['Contrat', 38], ['Reelles', 38], [yr ? 'Sup.' : 'Ecart', 38], [yr ? 'Dues' : 'A rendre', 38], ['Total', 38]];
   let y = 24; const hd = () => { doc.setFillColor(30, 43, 77); doc.rect(10, y, 277, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(n), i ? x + w - 2 : x + 2, y + 5.4, { align: i ? 'right' : 'left' }); x += w; }); y += 8; doc.setTextColor(0); }; hd();
   const line = (v, e) => { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setDrawColor(210); doc.line(10, y + 7, 287, y + 7);
     if (e) { doc.setFillColor(...hexRgb(e.color)); doc.circle(12, y + 3.6, 1.2, 'F'); }
     let x = 10; cols.forEach(([n, w], i) => { doc.text(pdfTxt(v[i]), i ? x + w - 2 : x + 6, y + 5, { align: i ? 'right' : 'left' }); x += w; }); y += 7; };
-  rows.forEach(r => { if (y > 192) { doc.addPage(); y = 14; hd(); } line([full(r.e), PT.fmtH(r.c.contrat), PT.fmtH(r.c.reelles), r.c.sup ? '+' + PT.fmtH(r.c.sup) : '-', r.c.dues ? PT.fmtH(r.c.dues) : '-', r.c.total ? PT.fmtHs(r.c.total) : '-'], r.e); });
-  const t = rcSum(rows); doc.setFont('helvetica', 'bold'); line(['Total', PT.fmtH(t.contrat), PT.fmtH(t.reelles), t.sup ? '+' + PT.fmtH(t.sup) : '-', t.dues ? PT.fmtH(t.dues) : '-', t.total ? PT.fmtHs(t.total) : '-']);
+  rows.forEach(r => { if (y > 192) { doc.addPage(); y = 14; hd(); } line([full(r.e), PT.fmtH(r.c.contrat), PT.fmtH(r.c.reelles), ...(yr ? [r.c.sup ? '+' + PT.fmtH(r.c.sup) : '-', r.c.dues ? PT.fmtH(r.c.dues) : '-'] : [r.c.ecart ? PT.fmtHs(r.c.ecart) : '-', r.c.rendre ? PT.fmtH(r.c.rendre) : '-']), r.c.total ? PT.fmtHs(r.c.total) : '-'], r.e); });
+  const t = rcSum(rows); doc.setFont('helvetica', 'bold'); line(['Total', PT.fmtH(t.contrat), PT.fmtH(t.reelles), ...(yr ? [t.sup ? '+' + PT.fmtH(t.sup) : '-', t.dues ? PT.fmtH(t.dues) : '-'] : [t.ecart ? PT.fmtHs(t.ecart) : '-', t.rendre ? PT.fmtH(t.rendre) : '-']), t.total ? PT.fmtHs(t.total) : '-']);
   const no = rcBasis() === 'month' ? rows.filter(x => !x.e.contractMonthMins) : [];
   if (no.length) { if (y > 190) { doc.addPage(); y = 14; } doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 90, 0);
     doc.text(pdfTxt('Attention : heures par mois non reprises dans PT pour ' + no.map(x => full(x.e)).join(', ') + ' - seuil calcule (heures/semaine x 52 / 12).'), 10, y + 6, { maxWidth: 277 }); doc.setTextColor(0); }
@@ -2848,12 +2854,12 @@ function rcTip(kind, id) {
     if (c.absent) t += ln('− Créneaux prévus pendant un congé', c.absent);
     if (c.leave) t += ln('+ Congés', c.leave, `<span class="muted"> · ${c.leaveDays} j</span>`);
     t += sum('Heures réelles', c.reelles);
-  } else if (kind === 'sup') {
-    t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + sum('Sup.', c.sup);
-  } else if (kind === 'dues') {
-    t += ln('Heures non faites (contrat − réelles)', c.manque);
-    t += c.rendre ? ln('Heures d\'échange à rendre', c.rendre) + (d.dues || []).map(x => ln('· ' + nm(x.id) + ' a pris', x.mins, sh(x.n))).join('') : '';
-    t += sum('Dues', c.dues);
+  } else if (kind === 'ecart') {
+    t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + `<div class="tp-r tp-sum"><span>Écart</span><span><b>${rcSig(c.ecart)}</b></span></div>`;
+    t += `<div class="tp-f">Pas une heure sup. ni due : les écarts de calendrier se compensent sur l'année</div>`;
+  } else if (kind === 'rendre') {
+    t += c.rendre ? (d.dues || []).map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('') : '<div class="muted">Aucune heure d\'échange à rendre.</div>';
+    t += `<div class="tp-f">Heures de ses shifts faites par d'autres : à lui rendre</div>`;
   } else if (kind === 'total') {
     t += ln('Heures réelles', c.reelles) + ln('− Contrat', c.contrat) + (c.rendre ? ln('− Heures à rendre', c.rendre) : '') + `<div class="tp-r tp-sum"><span>Total</span><span><b>${rcSig(c.total)}</b></span></div>`;
   }
