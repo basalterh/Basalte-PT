@@ -483,6 +483,7 @@ button[data-a=toggleMenu]{position:relative}.rhdot{position:absolute;top:7px;rig
 .tpacc{border-color:rgba(94,234,212,.35)!important;box-shadow:0 0 0 3px rgba(94,234,212,.08)}
 .tpacc button.has{box-shadow:inset 3px 0 0 var(--accent,#5eead4)} .tpacc button.has b,.tpacc button.tpp-h.has{color:var(--accent,#5eead4)!important}
 .tpacc button.has::after{content:"● sélection";margin-left:auto;font-size:11px;color:var(--accent,#5eead4)}
+.abl{display:flex;flex-direction:column;gap:3px;min-width:0}.abl>span{font-size:11px;color:var(--muted,#9aa4b2)}.gr[data-ab] .x{align-self:end;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -2121,11 +2122,11 @@ function empRender() {
         <div class="shopt${x._open || x.from || x.to ? '' : ' hide'}"><label>Jour<select class="sh-d" data-a="empShDay">${PT.DAYS.map((n, k) => `<option value="${k}"${k === x.day ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
           <label>Valable à partir du<input type="date" class="sh-f" value="${x.from || ''}"></label><label>Jusqu'au<input type="date" class="sh-t" value="${x.to || ''}"></label></div></div>`).join('')}</div>`; }).join('')}`;
   }
-  else body = `<p class="small muted" style="margin-bottom:10px">Congés, arrêts, absences. Les créneaux concernés passent « à remplacer ». Tu peux limiter l'absence à un site ou un pôle.</p>
-    ${D.absences.map((a, i) => `<div class="gr" data-ab="${i}" style="--cols:1fr 1fr 1.4fr 28px"><input type="date" class="ab-f" value="${a.from || ''}"><input type="date" class="ab-t" value="${a.to || ''}">
-      <select class="ab-s"><option value="">Partout</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+  else body = `<p class="small muted" style="margin-bottom:10px">Congés, arrêts, absences : pendant ces dates, ses créneaux passent « à remplacer ». Par défaut l'absence couvre <b>tous ses postes</b>. Choisis un poste précis seulement s'il reste actif ailleurs (ex. absent de l'Accueil mais pas de ses tâches annexes). Qui le remplace, et sur quels postes, se règle ensuite dans ⋯ › Remplacement.</p>
+    ${D.absences.map((a, i) => `<div class="gr" data-ab="${i}" style="--cols:1fr 1fr 1.4fr 28px"><label class="abl"><span>Du</span><input type="date" class="ab-f" value="${a.from || ''}"></label><label class="abl"><span>Au (inclus)</span><input type="date" class="ab-t" value="${a.to || ''}"></label>
+      <label class="abl" style="grid-column:1/-1"><span>Postes concernés</span><select class="ab-s"><option value="">Tous ses postes</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <button class="x" data-a="empRmAb" data-i="${i}">✕</button>
-      <select class="ab-y" style="grid-column:1/-1">${[['cp', 'Congés payés'], ['injust', 'Absence non justifiée'], ['autre', 'Autre (maladie…)']].map(([v, l]) => `<option value="${v}"${(a.type || 'cp') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune absence enregistrée.</div>'}
+      <label class="abl" style="grid-column:1/-1"><span>Motif</span><select class="ab-y">${[['cp', 'Congés payés'], ['injust', 'Absence non justifiée'], ['autre', 'Autre (maladie…)']].map(([v, l]) => `<option value="${v}"${(a.type || 'cp') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune absence enregistrée.</div>'}
     <button class="btn sm" data-a="empAddAb">+ Ajouter une absence</button>`;
   setModal(el, { title: D.id ? esc(full(D)) || 'Fiche' : 'Nouvelle fiche',
     body: `<div class="tabs">${tabs.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-a="empTab" data-t="${k}">${l}</button>`).join('')}</div>${body}`,
