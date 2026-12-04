@@ -1430,7 +1430,8 @@ const full = e => e ? `${e.nom} ${e.prenom}`.trim() : '?';
 const initials = e => ((e.prenom || '').charAt(0) + (e.nom || '').charAt(0)).toUpperCase();
 const poleLabel = p => (S_().settings.poleLabels || {})[p] || PT.POLE_LABELS[p] || p;
 const placeLabel = (s, p) => `${s} · ${poleLabel(p)}`;
-const fmtDate = d => { const x = PT.pdate(d); return `${PT.DAYS3[PT.dow(d)]} ${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 4).toLowerCase()}.`; };
+const MON_AB = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const fmtDate = d => { const x = PT.pdate(d); return `${PT.DAYS3[PT.dow(d)]} ${x.getDate()} ${MON_AB[x.getMonth()]}`; };
 const fmtDateLong = d => { const x = PT.pdate(d); return `${PT.DAYS[PT.dow(d)]} ${x.getDate()} ${PT.MONTHS[x.getMonth()].toLowerCase()} ${x.getFullYear()}`; };
 const optList = (arr, sel) => arr.map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const siteOpts = (sel, all) => optList((all ? [['', 'Tous les sites']] : []).concat(PT.SITES.map(s => [s, s])), sel);
@@ -2363,7 +2364,7 @@ const rhFields = r => ({ nom: String(r.nom || '').trim(), prenom: String(r.preno
   contractWeekMins: +r.heuresSem > 0 ? Math.round(+r.heuresSem * 60) : null, contractMonthMins: +r.heures > 0 ? Math.round(+r.heures * 60) : null, contrat: r.contrat || null });
 const RHF = ['nom', 'prenom', 'contractFrom', 'contractTo', 'contractWeekMins', 'contractMonthMins', 'contrat'];
 const RHF_LABEL = { nom: 'Nom', prenom: 'Prénom', contractFrom: "Date d'entrée", contractTo: 'Date de sortie', contractWeekMins: 'Heures / semaine', contractMonthMins: 'Heures / mois', contrat: 'Type de contrat' };
-const rhD = d => { const x = PT.pdate(d); return `${x.getDate()} ${PT.MONTHS[x.getMonth()].slice(0, 4).toLowerCase()} ${x.getFullYear()}`; };
+const rhD = d => { const x = PT.pdate(d); return `${x.getDate()} ${MON_AB[x.getMonth()]} ${x.getFullYear()}`; };
 const rhVal = (k, v) => v == null || v === '' ? '—' : (k === 'contractWeekMins' || k === 'contractMonthMins') ? PT.fmtH(v) : (k === 'contractFrom' || k === 'contractTo') ? rhD(v) : esc(v);
 function rhDiffs(r, pe) {
   const f = rhFields(r);
