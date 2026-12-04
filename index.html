@@ -484,6 +484,10 @@ button[data-a=toggleMenu]{position:relative}.rhdot{position:absolute;top:7px;rig
 .tpacc button.has{box-shadow:inset 3px 0 0 var(--accent,#5eead4)} .tpacc button.has b,.tpacc button.tpp-h.has{color:var(--accent,#5eead4)!important}
 .tpacc button.has::after{content:"● sélection";margin-left:auto;font-size:11px;color:var(--accent,#5eead4)}
 .abl{display:flex;flex-direction:column;gap:3px;min-width:0}.abl>span{font-size:11px;color:var(--muted,#9aa4b2)}.gr[data-ab] .x{align-self:end;margin-bottom:6px}
+.abrh,.abc{margin-bottom:10px}.abrh-h,.ab-t2{margin:0 0 6px}.ab-t2{margin-top:12px}
+.abrh-r,.abc-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 0}.abrh-r+.abrh-r{border-top:1px solid var(--line,rgba(255,255,255,.08))}
+.abc{border:1px solid var(--line,rgba(255,255,255,.1));border-radius:10px;padding:6px 12px}.abc.open{border-color:rgba(94,234,212,.4)}
+.abc-f{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:6px 0 10px}
 </style>
 </head>
 <body>
@@ -2048,7 +2052,7 @@ ACT.editEmp = (d, t, ev) => {
   openEmp({ id: e.id, nom: e.nom, prenom: e.prenom, color: e.color, active: e.active !== false, contractH: e.contractWeekMins ? e.contractWeekMins / 60 : '', contractHM: e.contractMonthMins ? +(e.contractMonthMins / 60).toFixed(2) : '', contractFrom: e.contractFrom || '', contractTo: e.contractTo || '', contrat: e.contrat || '', rhId: e.rhId || null,
     memberships: (e.memberships || []).map(m => ({ ...m })),
     shifts: Object.values(S.shifts).filter(s => s.empId === e.id).sort((a, b) => a.day - b.day || PT.t2m(a.start) - PT.t2m(b.start)).map(s => ({ ...s, cycle: PT.cycleToValue(s.cycle) })),
-    absences: Object.values(S.absences).filter(a => a.empId === e.id).map(a => ({ ...a })) });
+    absences: Object.values(S.absences).filter(a => a.empId === e.id).sort((x, y) => (x.from || '').localeCompare(y.from || '')).map(a => ({ ...a, type: a.type || 'cp' })) });
 };
 function openEmp(draft) { ST.emp = draft; ST.tplOpen = null; ST.tplSel = null; ST.empEl = openModal({ title: '', body: '', cls: 'lg' }); empRender(); }
 function empSync() {
@@ -2059,8 +2063,20 @@ function empSync() {
   }
   $$('[data-sh]', el).forEach(r => { const s = D.shifts[+r.dataset.sh]; const pl = $('.sh-pl', r).value.split('|'); s.site = pl[0]; s.pole = pl[1]; s.poste = pl[2] || null; s.day = +$('.sh-d', r).value;
     s.start = $('.sh-a', r).value; s.end = $('.sh-b', r).value; s.cycle = $('.sh-c', r).value; s.from = $('.sh-f', r).value || null; s.to = $('.sh-t', r).value || null; });
-  $$('[data-ab]', el).forEach(r => { const a = D.absences[+r.dataset.ab]; a.from = $('.ab-f', r).value; a.to = $('.ab-t', r).value;
-    const sc = $('.ab-s', r).value; a.site = sc ? sc.split('|')[0] : null; a.pole = sc ? sc.split('|')[1] : null; const ty = $('.ab-y', r); if (ty) a.type = ty.value; });
+  $$('[data-ab]', el).forEach(r => { const a = D.absences[+r.dataset.ab]; if (!a || !$('.ab-f', r)) return; a.from = $('.ab-f', r).value; a.to = $('.ab-t', r).value;
+    const sc = $('.ab-s', r).value; a.site = sc ? sc.split('|')[0] : null; a.pole = sc ? sc.split('|')[1] : null; a.type = $('.ab-y', r).value; });
+}
+const AB_MOTIFS = [['cp', 'Congés payés'], ['injust', 'Absence non justifiée'], ['autre', 'Autre (maladie, arrêt…)']];
+function abScope(a) { return a.site || a.pole ? [a.site, a.pole ? poleLabel(a.pole) : ''].filter(Boolean).join(' · ') : 'Tous ses postes'; }
+function abCard(a, i) {
+  const open = !!a._open, mot = (AB_MOTIFS.find(m => m[0] === a.type) || [0, 'Motif à choisir'])[1], rd = d => d ? rhD(d) : '—', adj = absAdj(a);
+  const head = `<div class="abc-h"><span class="chip${a.rhId ? ' ok' : ''}">${a.rhId ? 'RH' + (a.rhType && !/^cong/i.test(a.rhType) ? ' · ' + esc(a.rhType) : '') : 'Manuel'}</span>${adj ? '<span class="chip warn">Ajusté</span>' : ''}<b>${esc(mot)}</b><span>du ${rd(a.from)} au ${rd(a.to)}</span><span class="muted small">${esc(abScope(a))}</span><span class="grow"></span>
+    <button class="btn sm" data-a="abAdj" data-i="${i}">${open ? 'Fermer' : 'Ajuster'}</button><button class="x" data-a="empRmAb" data-i="${i}" title="Supprimer">✕</button></div>`;
+  const form = open ? `<div class="abc-f"><label class="abl"><span>Du</span><input type="date" class="ab-f" value="${a.from || ''}"></label><label class="abl"><span>Au (inclus)</span><input type="date" class="ab-t" value="${a.to || ''}"></label>
+    <label class="abl" style="grid-column:1/-1"><span>Postes concernés</span><select class="ab-s"><option value="">Tous ses postes</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <label class="abl" style="grid-column:1/-1"><span>Motif <b style="color:var(--bad,#f87171)">*</b></span><select class="ab-y"><option value="">— choisir le motif —</option>${AB_MOTIFS.map(([v, l]) => `<option value="${v}"${a.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${a.rhSnap ? `<div class="small muted" style="grid-column:1/-1">Valeur de RH à la dernière lecture : du ${rd(a.rhSnap.from)} au ${rd(a.rhSnap.to)}</div>` : ''}</div>` : '';
+  return `<div class="abc${open ? ' open' : ''}" data-ab="${i}">${head}${form}</div>`;
 }
 function empRender() {
   const D = ST.emp, el = ST.empEl, tab = ST.empTab || 'id';
@@ -2127,12 +2143,11 @@ function empRender() {
         <div class="shopt${x._open || x.from || x.to ? '' : ' hide'}"><label>Jour<select class="sh-d" data-a="empShDay">${PT.DAYS.map((n, k) => `<option value="${k}"${k === x.day ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
           <label>Valable à partir du<input type="date" class="sh-f" value="${x.from || ''}"></label><label>Jusqu'au<input type="date" class="sh-t" value="${x.to || ''}"></label></div></div>`).join('')}</div>`; }).join('')}`;
   }
-  else body = `<p class="small muted" style="margin-bottom:10px">Congés, arrêts, absences : pendant ces dates, ses créneaux passent « à remplacer ». Par défaut l'absence couvre <b>tous ses postes</b>. Choisis un poste précis seulement s'il reste actif ailleurs (ex. absent de l'Accueil mais pas de ses tâches annexes). Qui le remplace, et sur quels postes, se règle ensuite dans ⋯ › Remplacement.</p>
-    ${D.absences.map((a, i) => `<div class="gr" data-ab="${i}" style="--cols:1fr 1fr 1.4fr 28px"><label class="abl"><span>Du</span><input type="date" class="ab-f" value="${a.from || ''}"></label><label class="abl"><span>Au (inclus)</span><input type="date" class="ab-t" value="${a.to || ''}"></label>
-      <label class="abl" style="grid-column:1/-1"><span>Postes concernés</span><select class="ab-s"><option value="">Tous ses postes</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-      <button class="x" data-a="empRmAb" data-i="${i}">✕</button>
-      <label class="abl" style="grid-column:1/-1"><span>Motif</span><select class="ab-y">${[['cp', 'Congés payés'], ['injust', 'Absence non justifiée'], ['autre', 'Autre (maladie…)']].map(([v, l]) => `<option value="${v}"${(a.type || 'cp') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune absence enregistrée.</div>'}
-    <button class="btn sm" data-a="empAddAb">+ Ajouter une absence</button>`;
+  else body = `<p class="small muted" style="margin-bottom:10px">Congés, arrêts, absences : pendant ces dates, ses créneaux passent « à remplacer ». Par défaut l'absence couvre <b>tous ses postes</b> ; limite-la à un poste seulement s'il reste actif ailleurs. Qui le remplace se règle ensuite dans ⋯ › Remplacement.</p>
+    ${abRhPanel(D)}
+    <div class="ab-t2"><b>Absences et congés dans PT</b></div>
+    ${D.absences.map((a, i) => abCard(a, i)).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune absence enregistrée.</div>'}
+    <button class="btn sm" data-a="empAddAb">+ Ajouter une absence ou un congé</button>`;
   setModal(el, { title: D.id ? esc(full(D)) || 'Fiche' : 'Nouvelle fiche',
     body: `<div class="tabs">${tabs.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-a="empTab" data-t="${k}">${l}</button>`).join('')}</div>${body}`,
     foot: `${D.id ? '<button class="btn bad" data-a="empDelete" style="margin-right:auto">Supprimer la fiche</button>' : ''}<button class="btn pri" data-a="empSave">Enregistrer</button>` });
@@ -2156,7 +2171,8 @@ ACT.empShOpt = d => { empSync(); const x = ST.emp.shifts[+d.i]; x._open = !x._op
 ACT.empShDay = () => { empSync(); empRender(); };
 ACT.empAddSh = d => { empSync(); const m = ST.emp.memberships[0] || { site: 'BE1', pole: 'ACCUEIL' }; ST.emp.shifts.push({ id: null, site: m.site, pole: m.pole, day: +(d.d || 0), start: '09:00', end: '17:00', cycle: 'every|1|0', from: null, to: null }); empRender(); };
 ACT.empRmSh = d => { empSync(); ST.emp.shifts.splice(+d.i, 1); empRender(); };
-ACT.empAddAb = () => { empSync(); ST.emp.absences.push({ id: null, from: PT.today(), to: PT.today(), site: null, pole: null }); empRender(); };
+ACT.empAddAb = () => { empSync(); ST.emp.absences.push({ id: null, from: '', to: '', site: null, pole: null, type: '', _open: true }); empRender(); };
+ACT.abAdj = d => { empSync(); const a = ST.emp.absences[+d.i]; a._open = !a._open; empRender(); };
 ACT.empRmAb = d => { empSync(); ST.emp.absences.splice(+d.i, 1); empRender(); };
 ACT.empSave = () => {
   empSync(); const D = ST.emp, S = S_();
@@ -2164,6 +2180,8 @@ ACT.empSave = () => {
   if (!D.memberships.length) return toast('Ajoute au moins un poste (site · pôle)');
   for (const s of D.shifts) if (PT.t2m(s.end, true) <= PT.t2m(s.start)) return toast('Un créneau a une fin avant son début');
   if (D.contractFrom && D.contractTo && D.contractTo < D.contractFrom) return toast('La fin de contrat est avant le début');
+  const badAb = D.absences.findIndex(a => !a.from || !a.to || !a.type);
+  if (badAb >= 0) { ST.empTab = 'ab'; D.absences[badAb]._open = true; empRender(); return toast('Absence incomplète : renseigne les dates et le motif'); }
   const id = D.id || PT.uid('p');
   const old = D.id && S.employees[D.id] ? S.employees[D.id] : null, op = {}; let nW = 0;
   Store.run((tx) => {
@@ -2178,7 +2196,7 @@ ACT.empSave = () => {
     });
     const keepA = new Set(D.absences.filter(a => a.id).map(a => a.id));
     Object.values(S.absences).filter(a => a.empId === id && !keepA.has(a.id)).forEach(a => tx.del('absences', a.id));
-    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null, ...(a.type && a.type !== 'cp' ? { type: a.type } : {}) }));
+    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null, ...(a.type && a.type !== 'cp' ? { type: a.type } : {}), ...(a.rhId ? { rhType: a.rhType || '', rhSnap: a.rhSnap || absSnap(a) } : {}) }));
     if (old) nW = PT.weekendRefillContract(S, tx, id, old.contractFrom || null, old.contractTo || null, D.contractFrom || null, D.contractTo || null);
     if (nW) { op.undo = `Fiche de ${D.prenom} ${D.nom} : contrat prolongé, ${nW} week-end(s) ajouté(s) selon la rotation`; tx.log(`Contrat prolongé : ${nW} week-end(s) ajouté(s) pour ${D.prenom} ${D.nom}`); }
     tx.log(`${D.id ? 'Fiche modifiée' : 'Fiche créée'} : ${D.nom} ${D.prenom}`);
@@ -2386,18 +2404,25 @@ function rhPlan(R) {
   const known = new Set(people.map(p => p.r.id)); R.emps.forEach(r => { if (byRh[r.id]) known.add(r.id); });
   const nameOf = id => { const r = R.emps.find(x => x.id === id); return r ? `${r.nom} ${r.prenom}` : '?'; };
   const absByRh = {}; Object.values(S.absences).forEach(a => { if (a.rhId) absByRh[a.rhId] = a; });
-  const isCP = c => c.type === 'Congés payés';   // PT ne lit que les congés payés de RH
-  const valid = c => c.statut !== 'Refusé' && isCP(c) && c.start && c.end && c.end >= cutoff;
-  const conges = [], rhIds = new Set(R.conges.filter(c => c.statut !== 'Refusé' && isCP(c)).map(c => c.id));
+  const valid = c => rhValid(c) && c.end >= cutoff;
+  const conges = [], rhIds = new Set(R.conges.filter(rhValid).map(c => c.id));
   R.conges.filter(valid).forEach(c => {
     if (!known.has(c.empId)) return;
     const ex = absByRh[c.id];
     if (!ex) conges.push({ kind: 'new', c, who: nameOf(c.empId) });
-    else if (ex.from !== c.start || ex.to !== c.end) conges.push({ kind: 'changed', c, ex, who: nameOf(c.empId) });
+    else if (!sameSnap(ex.rhSnap || absSnap(ex), rhSnapOf(c))) conges.push({ kind: absAdj(ex) ? 'conflict' : 'changed', c, ex, who: nameOf(c.empId) });   // « conflict » : RH a changé alors que PT l'avait ajusté
   });
   Object.values(absByRh).forEach(a => { if (!rhIds.has(a.rhId) && a.to >= cutoff) conges.push({ kind: 'removed', ex: a, who: PT.nameOf(S, a.empId) }); });
   return { people, conges, byRh };
 }
+// Absences venues de RH : tous les types sont lus ; le type RH est converti en motif PT (modifiable). rhSnap = ce que RH disait à la dernière lecture.
+const absFromRh = t => /cong/i.test(t || '') ? 'cp' : /injust|non justif/i.test(t || '') ? 'injust' : 'autre';
+const rhValid = c => c.statut !== 'Refusé' && c.start && c.end;
+const absSnap = a => ({ from: a.from, to: a.to, type: a.type || 'cp' });
+const rhSnapOf = c => ({ from: c.start, to: c.end, type: absFromRh(c.type) });
+const sameSnap = (x, y) => x.from === y.from && x.to === y.to && x.type === y.type;
+const absAdj = a => !!(a.rhId && a.rhSnap && !sameSnap(a.rhSnap, absSnap(a)));   // modifiée dans PT depuis la dernière lecture de RH
+const rhAbsRow = (base, c) => { const rs = rhSnapOf(c), o = { ...base, from: c.start, to: c.end, rhId: c.id, rhType: c.type || '', rhSnap: rs, type: rs.type }; if (o.type === 'cp') delete o.type; return o; };
 const rhDates = r => `${r.entree ? 'Entrée ' + rhD(r.entree) : ''}${r.entree && r.sortie ? ' · ' : ''}${r.sortie ? 'Sortie ' + rhD(r.sortie) : ''}`;
 const RH_TABS = [['new', 'Nouvelles personnes'], ['match', 'Rapprochements'], ['cg', 'Congés']];
 const rhTabOf = p => p.kind === 'new' ? 'new' : 'match';
@@ -2421,11 +2446,12 @@ function rhBodyHtml(plan) {
   let list = '';
   if (tab === 'cg') {
     list = plan.conges.map((x, i) => {
-      const lab = x.kind === 'new' ? `Du ${rhD(x.c.start)} au ${rhD(x.c.end)}${x.c.statut ? ` <span class="muted small">(${esc(x.c.statut)})</span>` : ''}`
+      const lab = x.kind === 'new' ? `${x.c.type ? `<span class="chip">${esc(x.c.type)}</span> ` : ''}Du ${rhD(x.c.start)} au ${rhD(x.c.end)}${x.c.statut ? ` <span class="muted small">(${esc(x.c.statut)})</span>` : ''}`
+        : x.kind === 'conflict' ? `Ton ajustement : <b>${rhD(x.ex.from)} → ${rhD(x.ex.to)}</b> · RH maintenant : <b>${rhD(x.c.start)} → ${rhD(x.c.end)}</b>`
         : x.kind === 'changed' ? `<span class="muted">${rhD(x.ex.from)} → ${rhD(x.ex.to)}</span> devient <b>${rhD(x.c.start)} → ${rhD(x.c.end)}</b>`
           : `Supprimé ou refusé dans RH : ${rhD(x.ex.from)} → ${rhD(x.ex.to)}`;
-      const tag = x.kind === 'new' ? '<span class="chip">Nouveau</span>' : x.kind === 'changed' ? '<span class="chip warn">Modifié</span>' : '<span class="chip bad">À retirer</span>';
-      return `<div class="card rh-p"><div class="rh-hd"><b>${esc(x.who)}</b>${tag}</div><div class="rh-sub small">${lab}</div><div class="rh-act">${rhToggle('c' + i, x.kind === 'removed' ? 'Retirer' : 'Synchroniser', x.kind === 'removed' ? 'Garder' : 'Ne pas synchroniser')}</div></div>`;
+      const tag = x.kind === 'new' ? '<span class="chip">Nouveau</span>' : x.kind === 'conflict' ? '<span class="chip warn">RH a changé · tu l\'avais ajusté</span>' : x.kind === 'changed' ? '<span class="chip warn">Modifié</span>' : '<span class="chip bad">À retirer</span>';
+      return `<div class="card rh-p"><div class="rh-hd"><b>${esc(x.who)}</b>${tag}</div><div class="rh-sub small">${lab}</div><div class="rh-act">${rhToggle('c' + i, x.kind === 'removed' ? 'Retirer' : x.kind === 'conflict' ? 'Appliquer RH' : 'Synchroniser', x.kind === 'removed' ? 'Garder' : x.kind === 'conflict' ? 'Garder mon ajustement' : 'Ne pas synchroniser')}</div></div>`;
     }).join('');
   } else {
     list = plan.people.filter(p => rhTabOf(p) === tab).map(p => {
@@ -2502,7 +2528,7 @@ ACT.rhApply = () => {
       if (!ST.rhSel['c' + i]) return;
       if (x.kind === 'removed') { tx.del('absences', x.ex.id); nC++; return; }
       const pid = map[x.c.empId]; if (!pid) return;
-      tx.put('absences', x.kind === 'changed' ? x.ex.id : PT.uid('a'), { empId: pid, from: x.c.start, to: x.c.end, site: null, pole: null, rhId: x.c.id }); nC++;
+      const ex = x.ex || null; tx.put('absences', ex ? ex.id : PT.uid('a'), rhAbsRow(ex ? { ...ex } : { empId: pid, site: null, pole: null }, x.c)); nC++;
     });
     if (nW) tx.log(`Contrats prolongés : ${nW} week-end(s) ajouté(s) — ${wl.join(', ')}`);
     tx.log(`Synchronisation RH : ${nP} personne(s), ${nC} congé(s)`);
@@ -2550,6 +2576,56 @@ ACT.rhFindPick = d => {
   openEmp({ id: null, nom: f.nom, prenom: f.prenom, color: PT.PALETTE.find(c => !used.has(c)) || PT.PALETTE[0], active: true, contractH: f.contractWeekMins ? f.contractWeekMins / 60 : '', contractHM: f.contractMonthMins ? +(f.contractMonthMins / 60).toFixed(2) : '',
     contractFrom: f.contractFrom || '', contractTo: f.contractTo || '', contrat: f.contrat || '', rhId: r.id,
     memberships: (sites.length ? sites : ['BE1']).map(site => ({ site, pole, poste: post })), shifts: [], absences: [] });
+};
+
+/* Fiche employé › Absences : congés de RH pour cette personne + synchronisation sur le brouillon de la fiche */
+ST.rhCache = null; ST.rhLoading = false; ST.rhErr = '';
+async function abRhRead(force) {
+  if (!force && ST.rhCache && Date.now() - ST.rhCache.t < 120000) return ST.rhCache.R;
+  const R = rhLoad(await Store.readRH()); ST.rhCache = { t: Date.now(), R }; S_RH = R; return R;
+}
+function abRhPanel(D) {
+  const head = body => `<div class="card abrh"><div class="abrh-h"><b>Absences dans RH</b></div>${body}</div>`;
+  if (!D.rhId) return head('<div class="small muted">Fiche non liée à RH : lie-la dans l\'onglet Identité pour retrouver ses congés.</div>');
+  if (Store.mode !== 'online') return head('<div class="small muted">Hors ligne : RH illisible. Connecte-toi pour lire ses congés.</div>');
+  if (ST.rhErr) return head(`<div class="small" style="color:var(--bad,#f87171)">RH illisible : ${esc(ST.rhErr)}</div><button class="btn sm" data-a="abRhRetry" style="margin-top:6px">Réessayer</button>`);
+  const fresh = ST.rhCache && Date.now() - ST.rhCache.t < 120000;
+  if (!fresh) {
+    if (!ST.rhLoading) { ST.rhLoading = true; abRhRead(true).then(() => { ST.rhLoading = false; ST.rhErr = ''; if (ST.empEl && ST.empEl.isConnected) empRender(); }).catch(e => { ST.rhLoading = false; ST.rhErr = e.message || String(e); if (ST.empEl && ST.empEl.isConnected) empRender(); }); }
+    return head('<div class="small muted">Lecture de RH…</div>');
+  }
+  const R = ST.rhCache.R, cut = PT.addDays(PT.today(), -60);
+  const L = R.conges.filter(c => c.empId === D.rhId && rhValid(c) && c.end >= cut).sort((a, b) => a.start.localeCompare(b.start));
+  const row = c => {
+    const ex = D.absences.find(a => a.rhId === c.id), rs = rhSnapOf(c), mot = (AB_MOTIFS.find(m => m[0] === rs.type) || [0, ''])[1];
+    const st = !ex ? '<span class="chip warn">Pas encore dans PT</span>' : !sameSnap(ex.rhSnap || absSnap(ex), rs) ? '<span class="chip warn">Modifié dans RH</span>' : absAdj(ex) ? '<span class="chip">Ajusté dans PT</span>' : '<span class="chip ok">Synchronisé</span>';
+    return `<div class="abrh-r"><b>${esc(c.type || 'Absence')}</b><span>du ${rhD(c.start)} au ${rhD(c.end)}</span>${c.statut ? `<span class="muted small">${esc(c.statut)}</span>` : ''}${st}</div>`;
+  };
+  return head(`${L.length ? L.map(row).join('') : '<div class="small muted">Pas d\'absence ou congé dans RH.</div>'}<div class="row wrap" style="margin-top:8px;gap:8px"><button class="btn sm pri" data-a="abSync">Synchroniser avec RH</button><span class="small muted">Met à jour le brouillon de la fiche : pense à enregistrer.</span></div>`);
+}
+ACT.abRhRetry = () => { ST.rhErr = ''; ST.rhCache = null; empRender(); };
+ACT.abSync = async () => {
+  empSync(); const D = ST.emp; let R;
+  try { R = await abRhRead(true); } catch (e) { ST.rhErr = e.message || String(e); return empRender(); }
+  const today = PT.today(), nm = `${D.prenom || ''} ${D.nom || ''}`.trim(), mine = R.conges.filter(c => c.empId === D.rhId && rhValid(c));
+  let nNew = 0, nUp = 0, nDel = 0;
+  for (const c of mine.filter(c => c.end >= today)) {
+    const ex = D.absences.find(a => a.rhId === c.id), rs = rhSnapOf(c);
+    if (!ex) { D.absences.push(rhAbsRow({ id: null, site: null, pole: null }, c)); D.absences[D.absences.length - 1].type = rs.type; nNew++; continue; }
+    if (sameSnap(ex.rhSnap || absSnap(ex), rs)) continue;
+    const apply = () => { Object.assign(ex, { from: c.start, to: c.end, type: rs.type, rhType: c.type || '', rhSnap: rs }); nUp++; };
+    if (absAdj(ex)) {
+      const ok = await confirmBox(`<b>${esc(nm)}</b> : RH a changé ce congé (maintenant du ${rhD(c.start)} au ${rhD(c.end)}) alors que tu l'avais ajusté dans PT (du ${rhD(ex.from)} au ${rhD(ex.to)}).<br>Appliquer la valeur de RH ? <span class="muted small">« Annuler » garde ton ajustement.</span>`, 'Appliquer RH', false);
+      if (ok) apply(); else ex.rhSnap = rs;
+    } else apply();
+  }
+  const ids = new Set(mine.map(c => c.id));
+  for (const a of D.absences.slice()) {
+    if (!a.rhId || ids.has(a.rhId) || (a.to || '') < today) continue;
+    const ok = await confirmBox(`<b>${esc(nm)}</b> : le congé du ${rhD(a.from)} au ${rhD(a.to)} n'existe plus dans RH (supprimé ou refusé). Le retirer de PT ?`, 'Retirer', true);
+    if (ok) { D.absences.splice(D.absences.indexOf(a), 1); nDel++; }
+  }
+  empRender(); toast(nNew + nUp + nDel ? `RH : ${nNew} ajouté(s), ${nUp} mis à jour, ${nDel} retiré(s) — pense à enregistrer la fiche` : 'Déjà à jour avec RH', 4500);
 };
 
 /* ═══════════════════════════════════════════════════════════
@@ -3118,10 +3194,14 @@ const replAbsLabel = a => { const m = { cp: 'Congés payés', injust: 'Absence n
 function replPickAbs(Q) { const L = replAbsList(Q.ownerId); const a = L.find(x => x.to >= PT.today()) || null; if (a) { Q.from = a.from; Q.to = a.to; Q.motif = a.type || 'cp'; Q.abs = replAbsKey(a); } else { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } }
 function replRender() {
   const Q = ST.repl, el = ST.replEl, E = sortedEmps().filter(e => e.active !== false), pick = sel => `<option value="">— choisir —</option>${empOpts(sel, E)}`;
+  const nAb = id => replAbsList(id), nextAb = id => { const L = nAb(id), a = L.find(x => x.to >= PT.today()) || L[L.length - 1]; return a ? a.from : '9'; };
+  const ownO = e => { const n = nAb(e.id).length; return `<option value="${e.id}"${e.id === Q.ownerId ? ' selected' : ''}>${esc(full(e))}${n ? ` · ${n} absence${n > 1 ? 's' : ''}` : ''}</option>`; };
+  const withA = E.filter(e => nAb(e.id).length).sort((a, b) => nextAb(a.id).localeCompare(nextAb(b.id))), noA = E.filter(e => !nAb(e.id).length);
+  const ownOpts = `<option value="">— choisir —</option>${withA.length ? `<optgroup label="Avec absence ou congé">${withA.map(ownO).join('')}</optgroup><optgroup label="Autres personnes">${noA.map(ownO).join('')}</optgroup>` : noA.map(ownO).join('')}`;
   const own = Q.ownerId ? emp(Q.ownerId) : null, mine = own ? [...new Set((own.memberships || []).map(m => m.pole))] : [];
   const form = `<p class="small muted sim-help">Qui est absent·e, sur quelle période, et <b>qui reprend quoi</b>. Pour chaque remplaçant·e, choisissez les pôles et les jours repris : par exemple <b>Marion : Accueil, week-ends seulement</b>, puis <b>Nicolas : Restauration</b>. Ce qui n'est repris par personne reste « à remplacer ».</p>
     <div class="sc"><div class="sc-h"><span class="sc-n">Absence</span></div>
-      <div><label class="f">Absent·e</label><select id="rp_o" data-a="replRe">${pick(Q.ownerId)}</select></div>
+      <div><label class="f">Absent·e</label><select id="rp_o" data-a="replRe">${ownOpts}</select></div>
       ${own ? (() => { const L = replAbsList(own.id); return L.length ? `<div><label class="f">Absence enregistrée dans sa fiche</label><select id="rp_a" data-a="replAbs">${L.map(a => `<option value="${replAbsKey(a)}"${Q.abs === replAbsKey(a) ? ' selected' : ''}>${esc(replAbsLabel(a))}</option>`).join('')}<option value=""${Q.abs ? '' : ' selected'}>Autres dates (saisie manuelle)</option></select>${Q.abs ? '<div class="small muted" style="margin-top:4px">Dates et motif repris de cette absence, rien n\'est enregistré en double. Si tu changes le motif, l\'absence sera mise à jour.</div>' : ''}</div>` : `<div class="small muted">Aucune absence enregistrée dans sa fiche : saisis les dates ci-dessous.</div>`; })() : ''}
       <div class="sc-dd"><div><label class="f">Du</label><input type="date" id="rp_f" value="${Q.from}" data-a="replDt"></div><div><label class="f">Au</label><input type="date" id="rp_t" value="${Q.to}" data-a="replDt"></div></div>
       <div><label class="f">Motif de l'absence</label><select id="rp_m">${optList(ABS_MOTIFS, Q.motif)}</select></div></div>
