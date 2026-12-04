@@ -2401,10 +2401,12 @@ ACT.rhFindPick = d => {
 /* ── Récapitulatif ── */
 ST.rc = (() => { const x = PT.pdate(PT.today()); return { preset: 'month', from: PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), to: PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)) }; })();
 const rcBasis = () => ST.rc.preset === 'month' || ST.rc.preset === 'year' ? 'month' : 'week';
+// Période de référence : durée du contrat pour un CDD (dates de début et de fin connues), année civile pour un CDI
+const rcRange = e => ST.rc.preset === 'year' && e.contractFrom && e.contractTo ? { from: e.contractFrom, to: e.contractTo, cdd: true } : { from: ST.rc.from, to: ST.rc.to, cdd: false };
 function rcRows() {
-  const S = S_(), { from, to } = ST.rc, bs = rcBasis();
+  const S = S_(), bs = rcBasis();
   const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps();
-  return list.map(e => ({ e, c: PT.calcPeriod(S, e.id, from, to, bs) })).filter(r => r.c);
+  return list.map(e => { const g = rcRange(e); return { e, c: PT.calcPeriod(S, e.id, g.from, g.to, bs), cdd: g.cdd }; }).filter(r => r.c);
 }
 const rcSum = rows => rows.reduce((a, r) => { Object.keys(a).forEach(k => a[k] += r.c[k] || 0); return a; }, { contrat: 0, reelles: 0, ecart: 0, rendre: 0, sup: 0, dues: 0, total: 0 });
 const rcSig = n => n > 0 ? '+' + PT.fmtH(n) : n < 0 ? PT.fmtHs(n) : '—';
@@ -2452,14 +2454,14 @@ function recapHtml() {
 }
 // Vue Année : une personne, mois par mois
 function yearMonths(id) {
-  const S = S_(), R = ST.rc;
-  return PT.monthsOf(R.from, R.to).map(m => ({ m, c: PT.calcPeriod(S, id, m.from, m.to, 'month') })).filter(x => x.c);
+  const S = S_(), g = rcRange(S.employees[id]);
+  return PT.monthsOf(g.from, g.to).map(m => ({ m, c: PT.calcPeriod(S, id, m.from, m.to, 'month') })).filter(x => x.c);
 }
 function yearHtml() {
   const list = V.empId ? [emp(V.empId)].filter(Boolean) : visibleEmps(), R = ST.rc, S = S_();
   if (!list.length) return `<div class="pad">${rcHead()}<div class="empty">Aucune personne.</div></div>`;
   if (!list.some(e => e.id === R.empId)) R.empId = list[0].id;
-  const e = emp(R.empId), ms = yearMonths(e.id), bil = PT.calcPeriod(S, e.id, R.from, R.to, 'month');
+  const e = emp(R.empId), g = rcRange(e), ms = yearMonths(e.id), bil = PT.calcPeriod(S, e.id, g.from, g.to, 'month');
   let cum = 0;
   const rowsH = ms.map(({ m, c }) => { cum += c.total; return `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num">${c.contrat ? PT.fmtH(c.contrat) : '—'}</td><td class="num"><b>${c.reelles ? PT.fmtH(c.reelles) : '—'}</b>${c.leave ? ` <span class="muted small">(dont congés ${PT.fmtH(c.leave)})</span>` : ''}</td>
       <td class="num">${rcSig(c.ecart)}</td><td class="num ${rcCls(cum)}"><b>${rcSig(cum)}</b></td></tr>`; }).join('');
@@ -2467,13 +2469,13 @@ function yearHtml() {
     <div class="row wrap" style="margin-bottom:12px"><select data-a="rcEmp" style="max-width:260px">${list.map(x => `<option value="${x.id}"${x.id === R.empId ? ' selected' : ''}>${esc(full(x))}</option>`).join('')}</select>
       <span class="chip">Contrat : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span></div>
     ${rcBanner([e.id])}
-    <div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="muted small" style="margin-bottom:6px">Bilan de l'année (période de référence)</div>
+    <div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="muted small" style="margin-bottom:6px">${g.cdd ? `Bilan du contrat (CDD) · du ${PT.pdate(g.from).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })} au ${PT.pdate(g.to).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}` : `Bilan de l'année civile ${esc(g.from.slice(0, 4))}`}</div>
       <div class="row wrap" style="gap:18px"><div>Contrat <b>${PT.fmtH(bil.contrat)}</b></div><div>Réelles <b>${PT.fmtH(bil.reelles)}</b></div>
       <div class="${bil.sup ? 'pos' : ''}">Heures sup. <b>${bil.sup ? '+' + PT.fmtH(bil.sup) : '—'}</b></div><div class="${bil.dues ? 'neg' : ''}">Heures dues <b>${bil.dues ? PT.fmtH(bil.dues) : '—'}</b></div></div></div>
     <div class="card" style="padding:0;overflow:auto"><table class="tbl rctbl"><thead><tr><th>Mois</th><th class="num">Contrat</th><th class="num">Réelles</th><th class="num">Écart</th><th class="num">Cumul</th></tr></thead><tbody>
     ${rowsH}
-    <tr><td><b>Année</b></td><td class="num">${PT.fmtH(bil.contrat)}</td><td class="num"><b>${PT.fmtH(bil.reelles)}</b></td><td class="num">${rcSig(bil.ecart)}</td><td class="num ${rcCls(bil.total)}"><b>${rcSig(bil.total)}</b></td></tr></tbody></table></div>
-    ${rcNote()}<p class="small muted">« Cumul » = écart cumulé depuis le début de l'année, après les heures d'échange à rendre : il s'approche de zéro en décembre si le planning suit le contrat. Les mois à venir sont calculés d'après le planning.</p></div>`;
+    <tr><td><b>${g.cdd ? 'Contrat' : 'Année'}</b></td><td class="num">${PT.fmtH(bil.contrat)}</td><td class="num"><b>${PT.fmtH(bil.reelles)}</b></td><td class="num">${rcSig(bil.ecart)}</td><td class="num ${rcCls(bil.total)}"><b>${rcSig(bil.total)}</b></td></tr></tbody></table></div>
+    ${rcNote()}<p class="small muted">« Cumul » = écart cumulé depuis le début ${g.cdd ? 'du contrat (un CDD est jugé sur toute sa durée, même à cheval sur deux années)' : 'de l\'année'}, après les heures d'échange à rendre : il s'approche de zéro en décembre si le planning suit le contrat. Les mois à venir sont calculés d'après le planning.</p></div>`;
 }
 ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
