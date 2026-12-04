@@ -450,6 +450,10 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 @media(max-width:760px){.undobar{bottom:calc(128px + var(--sb))}}
 .ub-blk{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}.ub-blk ul{margin:4px 0 0;padding-left:18px}.ub-blk li{margin:4px 0}
 .ub-h{font-weight:700;font-size:13px}.ub-blk.bad .ub-h{color:#ef6a6a}.ub-blk.warn .ub-h{color:#e8b03a}.ub-blk.ok .ub-h{color:#4cc38a}
+
+.rcnav{display:flex;align-items:center;gap:6px}.rcnav .btn.icon{width:40px;height:40px;font-size:22px;line-height:1;padding:0}
+.rcnl{min-width:13.5em;text-align:center;font-weight:700;font-size:15px;white-space:nowrap}
+@media(max-width:760px){.rcnl{min-width:9.5em;font-size:14px}}
 </style>
 </head>
 <body>
@@ -2392,12 +2396,27 @@ function rcRows() {
 const rcSum = rows => rows.reduce((a, r) => { Object.keys(a).forEach(k => a[k] += r.c[k] || 0); return a; }, { contrat: 0, reelles: 0, sup: 0, dues: 0, total: 0 });
 const rcSig = n => n ? PT.fmtHs(n) : '—';
 const rcCls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
+function rcLabel() {
+  const R = ST.rc, a = PT.pdate(R.from), b = PT.pdate(R.to), dm = x => x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  if (R.preset === 'week') return `${dm(a)} – ${dm(b)} ${b.getFullYear()}`;
+  if (R.preset === 'month') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
+  return `${a.getFullYear()}`;
+}
 function rcHead() {
   const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso']];
+  const pick = R.preset === 'custom'
+    ? `<input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">`
+    : `<div class="rcnav"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="rcnl">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>`;
   return `<div class="row wrap" style="margin-bottom:12px"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
-      <input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">
-      <div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>`;
+      ${pick}<div class="spacer"></div><button class="btn sm" data-a="rcCsv">Export CSV</button><button class="btn sm" data-a="openPrint" data-t="recap">PDF</button></div>`;
 }
+ACT.rcNav = d => {
+  const R = ST.rc, n = +d.n, a = PT.pdate(R.from);
+  if (R.preset === 'week') { R.from = PT.addDays(R.from, 7 * n); R.to = PT.addDays(R.from, 6); }
+  else if (R.preset === 'month') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
+  else if (R.preset === 'year') { R.from = `${a.getFullYear() + n}-01-01`; R.to = `${a.getFullYear() + n}-12-31`; }
+  render();
+};
 function rcBanner(ids) {
   const S = S_(), no = ids.map(id => S.employees[id]).filter(e => e && !e.contractMonthMins);
   return no.length ? `<div class="banner warn" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--warn,#e8b03a);border-radius:10px;font-size:13px">⚠ Heures par mois pas encore reprises dans PT pour ${no.map(e => esc(e.prenom + ' ' + e.nom)).join(', ')} : seuil mensuel calculé automatiquement (heures/semaine × 52 ÷ 12). Si RH les renseigne déjà, lancez la synchronisation et cochez « Heures / mois ». <button class="btn sm" data-a="openRh" style="margin-left:6px">Synchroniser avec RH</button></div>` : '';
@@ -2439,8 +2458,8 @@ function yearHtml() {
 }
 ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
-  const R = ST.rc, x = PT.pdate(V.date || PT.today()), p = d.p; R.preset = p;
-  if (p === 'week') { R.from = PT.mondayOf(V.date); R.to = PT.addDays(R.from, 6); }
+  const R = ST.rc, x = PT.pdate(R.from || V.date || PT.today()), p = d.p; R.preset = p;
+  if (p === 'week') { R.from = PT.mondayOf(PT.dstr(x)); R.to = PT.addDays(R.from, 6); }
   if (p === 'month') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
   if (p === 'year') { R.from = `${x.getFullYear()}-01-01`; R.to = `${x.getFullYear()}-12-31`; }
   render();
