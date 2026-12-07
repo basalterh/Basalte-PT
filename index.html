@@ -807,8 +807,12 @@ function hours(S, empId, from, to, f = {}) {
   });
   return { own, taken, total: own + taken, sup, dues };
 }
+// Heures ajoutées au total depuis des notes (Basalte NT) : fournies par l'interface (setNoteAdj), jamais écrites dans PT
+let NOTE_ADJ = [];
+const setNoteAdj = l => { NOTE_ADJ = l || []; };
+const noteAdj = (empId, from, to, kind) => NOTE_ADJ.filter(x => x.empId === empId && x.date >= from && x.date <= to && (!kind || x.kind === kind));
 /* Heures dues : liste des créneaux remplacés (hors échange, absence, effacés) avec la raison saisie */
-function duesItems(S, empId, from, to) {
+function duesItems(S, empId, from, to, withNotes) {
   const out = [];
   rangeDays(from, to).forEach(date => occurrences(S, empId, date).forEach(o => {
     const base = { date, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole };
@@ -818,11 +822,12 @@ function duesItems(S, empId, from, to) {
       if (a && absKind(a) === 'injust') { const sk = date + '|' + o.start;
         out.push({ ...base, key: 'a|' + a.id + '|' + sk, settled: !!(o.cover ? o.cover.settled : (a.settled && a.settled[sk])), coverId: o.cover ? o.cover.coverId : null, reason: (o.cover && o.cover.reason) || a.reason || '' }); } }
   }));
-  return out;
+  if (withNotes) noteAdj(empId, from, to, 'dues').forEach(x => out.push({ date: x.date, start: '', end: '', mins: x.mins, site: '', pole: '', key: x.key, settled: !!x.settled, coverId: null, reason: x.motif || '', note: true, by: x.by || '' }));
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 // Dettes encore ouvertes (non soldées) datant d'avant `from` : reportées automatiquement sur la période suivante
 function dueCarry(S, empId, from) {
-  return duesItems(S, empId, addDays(from, -366), addDays(from, -1)).filter(x => !x.settled).reduce((t, x) => t + x.mins, 0);
+  return duesItems(S, empId, addDays(from, -366), addDays(from, -1), true).filter(x => !x.settled).reduce((t, x) => t + x.mins, 0);
 }
 // Solder / rouvrir une dette (clé donnée par duesItems)
 function settleDue(tx, S, key, val) {
@@ -928,8 +933,8 @@ function ponctMins(S, empId, from, to) {
 function calcMonthView(S, empId, from, to, noCarry) {
   const c = calcPeriod(S, empId, from, to, 'month'); if (!c) return null;
   const reprises = hours(S, empId, from, to).sup || 0, injust = injustList(S, empId, from, to).reduce((t, x) => t + x.mins, 0);
-  const ponct = ponctMins(S, empId, from, to), sup = reprises + ponct, reporte = noCarry ? 0 : dueCarry(S, empId, from), dues = injust + c.rendre + reporte;
-  return { ...c, reprises, ponct, injust, reporte, manque: 0, sup, dues, total: sup - dues };
+  const ponct = ponctMins(S, empId, from, to), nSup = noteAdj(empId, from, to, 'sup').reduce((t, x) => t + x.mins, 0), nDues = noteAdj(empId, from, to, 'dues').reduce((t, x) => t + x.mins, 0), sup = reprises + ponct + nSup, reporte = noCarry ? 0 : dueCarry(S, empId, from), dues = injust + c.rendre + nDues + reporte;
+  return { ...c, reprises, ponct, injust, nSup, nDues, reporte, manque: 0, sup, dues, total: sup - dues };
 }
 function calcPeriod(S, empId, from, to, basis) {
   if (basis === 'week') return calcWeekly(S, empId, from, to);
@@ -1283,7 +1288,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, duesItems, dueCarry, settleDue, absKind, calcWeekly, calcMonthView, coverMins, slotPoste, empPostes, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, setNoteAdj, noteAdj, duesItems, dueCarry, settleDue, absKind, calcWeekly, calcMonthView, coverMins, slotPoste, empPostes, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -2785,6 +2790,8 @@ function yearCalc(id, g) {
   const reporte = PT.dueCarry(S, id, g.from); dues += reporte;
   return { ...c, sup, dues, reporte, total: sup - dues };
 }
+// Heures ajoutées au total depuis une note (Basalte NT) : toujours signalées comme telles, avec le motif
+const noteTip = (id, kind) => { const l = PT.noteAdj(id, ST.rc.from, ST.rc.to, kind); return l.length ? `<div class="tp-s">📝 Ajoutées depuis des notes (Basalte NT)</div>` + l.map(x => `<div class="tp-r"><span>${fmtDate(x.date)}${x.by ? ' · ' + esc(x.by) : ''}${x.motif ? ' · « ' + esc(x.motif) + ' »' : ''}</span><span>${PT.fmtH(x.mins)}</span></div>`).join('') : ''; };
 const rcCalc = (id, g, bs) => ST.rc.preset === 'year' ? yearCalc(id, g) : ST.rc.preset === 'month' ? PT.calcMonthView(S_(), id, g.from, g.to) : PT.calcPeriod(S_(), id, g.from, g.to, bs);
 const rcNew = () => rcBasis() === 'week' || ST.rc.preset === 'month';
 function rcRows() {
@@ -2905,13 +2912,14 @@ ACT.rcDetail = d => {
   const e = emp(d.id), S = S_(), R = ST.rc, rb = PT.recupBalance(S, e.id, R.from, R.to), wr = PT.weeklyReport(S, e.id, R.from, R.to);
   const rec = Object.values(S.recups).filter(r => r.empId === e.id && r.date >= R.from && r.date <= R.to).sort((a, b) => a.date.localeCompare(b.date));
   ST.rcEmp = e.id;
-  const carried = PT.duesItems(S, e.id, PT.addDays(R.from, -366), PT.addDays(R.from, -1)).filter(x => !x.settled).map(x => ({ ...x, carried: true })), mine = PT.duesItems(S, e.id, R.from, R.to);
-  const debts = carried.concat(mine), carry = carried.reduce((t, x) => t + x.mins, 0), duesTot = wr.reduce((t, w) => t + (w.dues || 0), 0) + carry;
-  const debtRow = x => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(x.date)}</b> ${x.start}–${x.end} · ${PT.fmtH(x.mins)}${x.carried ? ' <span class="chip warn">reportée</span>' : ''}<div class="small muted">${x.coverId ? 'remplacé·e par ' + esc(PT.nameOf(S, x.coverId)) : 'sans remplaçant'}${x.reason ? ' · « ' + esc(x.reason) + ' »' : ''}</div></div><span class="chip ${x.settled ? 'ok' : 'bad'}">${x.settled ? 'Soldée' : 'À rembourser'}</span><button class="btn sm" data-a="rcSettle" data-k="${esc(x.key)}" data-v="${x.settled ? 0 : 1}">${x.settled ? 'Rouvrir' : 'Solder'}</button></div>`;
+  const carried = PT.duesItems(S, e.id, PT.addDays(R.from, -366), PT.addDays(R.from, -1)).filter(x => !x.settled).map(x => ({ ...x, carried: true })), mine = PT.duesItems(S, e.id, R.from, R.to, true), nSupL = PT.noteAdj(e.id, R.from, R.to, 'sup'), nSup = nSupL.reduce((t, x) => t + x.mins, 0), nDuesP = PT.noteAdj(e.id, R.from, R.to, 'dues').reduce((t, x) => t + x.mins, 0);
+  const debts = carried.concat(mine), carry = carried.reduce((t, x) => t + x.mins, 0), duesTot = wr.reduce((t, w) => t + (w.dues || 0), 0) + carry + nDuesP, supTot = wr.reduce((t, w) => t + (w.taken || 0), 0) + nSup;
+  const debtRow = x => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(x.date)}</b> ${x.note ? '<span class="chip info">📝 Note</span>' : x.start + '–' + x.end} · ${PT.fmtH(x.mins)}${x.carried ? ' <span class="chip warn">reportée</span>' : ''}<div class="small muted">${x.note ? 'ajoutée depuis une note Basalte NT' + (x.by ? ' de ' + esc(x.by) : '') : x.coverId ? 'remplacé·e par ' + esc(PT.nameOf(S, x.coverId)) : 'sans remplaçant'}${x.reason ? ' · « ' + esc(x.reason) + ' »' : ''}</div></div><span class="chip ${x.settled ? 'ok' : 'bad'}">${x.settled ? 'Soldée' : 'À rembourser'}</span><button class="btn sm" data-a="rcSettle" data-k="${esc(x.key)}" data-v="${x.settled ? 0 : 1}">${x.settled ? 'Rouvrir' : 'Solder'}</button></div>`;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
-    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${wr.some(w => w.taken) ? 'warn' : ''}">Total heures supp : ${PT.fmtH(wr.reduce((t, w) => t + (w.taken || 0), 0))}</span><span class="chip ${duesTot ? 'bad' : ''}">Total heures dues : ${PT.fmtH(duesTot)}${carry ? ' (dont ' + PT.fmtH(carry) + ' reportées)' : ''}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span></div>
+    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${supTot ? 'warn' : ''}">Total heures supp : ${PT.fmtH(supTot)}${nSup ? ' (dont ' + PT.fmtH(nSup) + ' de notes)' : ''}</span><span class="chip ${duesTot ? 'bad' : ''}">Total heures dues : ${PT.fmtH(duesTot)}${carry ? ' (dont ' + PT.fmtH(carry) + ' reportées)' : ''}${nDuesP ? ' (dont ' + PT.fmtH(nDuesP) + ' de notes)' : ''}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span></div>
     <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures supp à la semaine</th><th class="num">Heures dues</th><th class="num">Total</th></tr></thead><tbody>
     ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num ${w.dues ? 'neg' : ''}"${w.dues ? ` style="cursor:help" title="${esc(PT.duesItems(S, e.id, w.week, PT.addDays(w.week, 6)).map(x => `${fmtDate(x.date)} ${x.start}–${x.end} (${PT.fmtH(x.mins)}) — ${x.coverId ? 'remplacé·e par ' + PT.nameOf(S, x.coverId) : 'sans remplaçant'}${x.reason ? ' — ' + x.reason : ' — aucune raison saisie'}`).join('\n'))}"` : ''}>${PT.fmtH(w.dues || 0)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b>${w.leave ? ' <span class="muted small">(dont congés ' + PT.fmtH(w.leave) + ')</span>' : ''}</td></tr>`).join('')}</tbody></table>
+    ${nSupL.length ? `<h4 style="margin:16px 0 8px">📝 Heures supp ajoutées depuis des notes</h4>${nSupL.map(x => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(x.date)}</b> · +${PT.fmtH(x.mins)} <span class="chip info">📝 Note</span><div class="small muted">ajoutée depuis une note Basalte NT${x.by ? ' de ' + esc(x.by) : ''}${x.motif ? ' · « ' + esc(x.motif) + ' »' : ''}</div></div></div>`).join('')}` : ''}
     <h4 style="margin:16px 0 8px">Dettes d'heures</h4>
     ${debts.map(debtRow).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune dette d\'heures.</div>'}
     <div class="small muted" style="margin:4px 0 8px">Une dette non soldée est reportée automatiquement sur les mois suivants. Une dette soldée reste visible dans les heures dues de son mois, mais n'est plus reportée.</div>
@@ -2926,7 +2934,11 @@ ACT.rcAddRecup = () => {
   Store.run((tx, S) => { tx.put('recups', PT.uid('r'), { empId: ST.rcEmp, date: d, mins: Math.round(h * 60), note: $('#rcr_n', el).value }); tx.log(`Récupération posée : ${PT.nameOf(S, ST.rcEmp)} ${PT.fmtH(Math.round(h * 60))} le ${d}`); });
   el.remove(); render(); ACT.rcDetail({ id: ST.rcEmp });
 };
-ACT.rcSettle = d => { Store.run((tx, S) => { PT.settleDue(tx, S, d.k, d.v === '1'); tx.log(`Dette d'heures ${d.v === '1' ? 'soldée' : 'rouverte'} : ${PT.nameOf(S, ST.rcEmp)}`); }); ST.rcEl.remove(); render(); ACT.rcDetail({ id: ST.rcEmp }); };
+ACT.rcSettle = d => {
+  const back = () => { ST.rcEl.remove(); render(); ACT.rcDetail({ id: ST.rcEmp }); };
+  if (d.k.startsWith('n|')) { if (typeof ntSettle === 'function') ntSettle(d.k, d.v === '1').then(back).catch(e => toast('Échec : ' + e.message, 5000)); return; }
+  Store.run((tx, S) => { PT.settleDue(tx, S, d.k, d.v === '1'); tx.log(`Dette d'heures ${d.v === '1' ? 'soldée' : 'rouverte'} : ${PT.nameOf(S, ST.rcEmp)}`); }); back();
+};
 ACT.rcDelRecup = d => { Store.run((tx) => tx.del('recups', d.id)); ST.rcEl.remove(); render(); ACT.rcDetail({ id: ST.rcEmp }); };
 ACT.rcSuggest = () => {
   const S = S_(), rb = PT.recupBalance(S, ST.rcEmp, ST.rc.from, ST.rc.to), after = PT.addDays(ST.rc.to, 1);
@@ -3271,7 +3283,7 @@ function rcTip(kind, id) {
       t += ln('Heures du mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>`;
       if (c.contrat !== PT.monthMins(S, e)) t += `<div class="muted">Au prorata des jours de contrat dans le mois, ou réduit par une absence neutre</div>` + sum('Contrat sur la période', c.contrat);
     } else if (kind === 'sup') {
-      t += (c.reprises ? ln('Heures reprises à d\'autres', c.reprises) : '') + (c.ponct ? ln('Shifts ponctuels', c.ponct) : '') + `<div class="tp-r tp-sum"><span>Heures supp.</span><span><b>${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</b></span></div><div class="tp-f">Heures faites en plus des shifts types (remplacements, shifts ponctuels). Les week-ends de rotation et les échanges ne comptent pas.</div>`;
+      t += (c.reprises ? ln('Heures reprises à d\'autres', c.reprises) : '') + (c.ponct ? ln('Shifts ponctuels', c.ponct) : '') + noteTip(id, 'sup') + `<div class="tp-r tp-sum"><span>Heures supp.</span><span><b>${c.sup ? '+' + PT.fmtH(c.sup) : '—'}</b></span></div><div class="tp-f">Heures faites en plus des shifts types (remplacements, shifts ponctuels). Les week-ends de rotation et les échanges ne comptent pas.</div>`;
     } else if (kind === 'ctr') {
       t += ln('Heures par mois', PT.monthMins(S, e)) + `<div class="muted">${e.contractMonthMins ? 'Valeur de RH' : 'Calculé : heures/semaine × 52 ÷ 12'}</div>` + ln('Ramenées à la semaine (× 12 ÷ 52)', c.full);
       if (c.contrat !== c.full) t += `<div class="muted">Au prorata (÷ 7 par jour choisi), ou réduit par un contrat qui commence / finit, ou une absence neutre</div>` + sum('Contrat sur la période', c.contrat);
@@ -3279,6 +3291,7 @@ function rcTip(kind, id) {
       const inj = PT.injustList(S, id, R.from, R.to);
       t += inj.length ? `<div class="tp-s">Absence non justifiée</div>` + inj.map(x => ln(`${fmtDate(x.date)} ${x.start}–${x.end}`, x.mins)).join('') : '';
       if (c.rendre) t += `<div class="tp-s">Shifts échangés non rendus</div>` + (d.dues || []).map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('');
+      t += noteTip(id, 'dues');
       if (c.reporte) t += `<div class="tp-s">Dettes reportées (non soldées)</div>` + ln('Reportées des mois précédents', c.reporte);
       if (!c.dues) t += '<div class="muted">Aucune heure due.</div>';
       t += `<div class="tp-f">Heures dues = heures prévues un jour d'absence non justifiée + shifts échangés non rendus. Les congés payés ne comptent pas.</div>`;
@@ -3468,8 +3481,17 @@ function ntStart() {
   Store.ntWatch((v, err) => {
     if (err) { ST.nt.err = err.message || 'accès refusé'; ST.nt.notes = null; }
     else { ST.nt.err = null; ST.nt.notes = v || {}; Object.keys(ST.nt.notes).forEach(k => { if (ST.nt.notes[k]) ST.nt.notes[k].id = k; }); }
+    ntAdjSync();
     if (V.view === 'recap') render();
   });
+}
+// Heures sup / dues d'une note « ajoutées au total » : transmises au Récap, toujours signalées comme venant d'une note
+function ntAdjSync() {
+  const L = [];
+  Object.values(ST.nt.notes || {}).forEach(n => { if (!n || n.kind === 'event') return; const e = ntEmp(n.empId, n.empName); if (!e) return;
+    ntItems(n).forEach(it => { if ((it.type === 'sup' || it.type === 'dues') && it.counted && it.date && +it.hours > 0)
+      L.push({ empId: e.id, date: it.date, mins: Math.round(+it.hours * 60), kind: it.type, motif: it.motif || '', by: n.authorName || '', key: 'n|' + n.id + '|' + it.id, settled: !!it.settled, noteId: n.id }); }); });
+  PT.setNoteAdj(L);
 }
 // Personne de PT correspondant à un nom/identifiant de RH noté dans NT
 function ntEmp(rhId, name) {
@@ -3505,10 +3527,11 @@ function ntCard(n) {
   const body = n.kind === 'event'
     ? `<div class="ntit"><i style="--c:${NT_T.event.c}">${NT_T.event.i}</i><div>${ntD(n.date)}${n.site ? ' · ' + esc(n.site) : ''}${n.motif ? `<div class="muted small">${esc(n.motif)}</div>` : ''}
         <div class="small" style="margin-top:3px">${ntLines(n).map(l => `${esc(l.name)} <b>${esc(l.start || '?')}–${esc(l.end || '?')}</b>${l.applied ? ' <span class="chip ok">au planning</span>' : ''}`).join(' · ')}</div></div></div>`
-    : ntItems(n).map(i => `<div class="ntit"><i style="--c:${(NT_T[i.type] || NT_T.cas).c}">${(NT_T[i.type] || NT_T.cas).i}</i><div>${ntItemText(i)}${i.applied ? ' <span class="chip ok">appliqué</span>' : ''}${i.motif ? `<div class="muted small">${esc(i.motif)}</div>` : ''}</div></div>`).join('');
+    : ntItems(n).map(i => `<div class="ntit"><i style="--c:${(NT_T[i.type] || NT_T.cas).c}">${(NT_T[i.type] || NT_T.cas).i}</i><div>${ntItemText(i)}${i.applied ? ' <span class="chip ok">appliqué</span>' : ''}${i.type === 'sup' || i.type === 'dues' ? ` <span class="chip ${i.counted ? 'ok' : ''}">${i.counted ? 'compté au total' : 'rappel seulement'}</span> <button class="btn sm" data-a="ntCount" data-id="${esc(n.id)}" data-i="${esc(i.id)}">${i.counted ? 'Retirer du total' : 'Ajouter au total'}</button>` : ''}${i.motif ? `<div class="muted small">${esc(i.motif)}</div>` : ''}</div></div>`).join('');
   return `<div class="ntc ${done ? 'done' : 'todo'}" style="--c:${col}">
     <div class="row"><b class="grow">${esc(ntTitle(n))}</b>${ntAlert(n)}</div>${body}
     <div class="row wrap" style="margin-top:8px"><span class="muted small grow">Notée par ${esc(n.authorName || '?')}${done && n.doneBy ? ` · traitée par ${esc(n.doneBy)}` : ''}</span>
+      <button class="btn sm" data-a="ntEdit" data-id="${esc(n.id)}">Modifier</button>
       ${!done && ntCanPropose(n) ? `<button class="btn sm" data-a="ntPropose" data-id="${esc(n.id)}">Proposer la modification</button>` : ''}
       <button class="btn sm ${done ? '' : 'pri'}" data-a="ntDone" data-id="${esc(n.id)}">${done ? 'Remettre à traiter' : '✓ Traité'}</button></div></div>`;
 }
@@ -3534,6 +3557,47 @@ function ntMark(id, done) {
     [`notes/${id}/log/${g}`]: { t: Date.now(), by: by + ' (PT)', txt: done ? 'Marqué comme traité' : 'Remis à traiter' } });
 }
 ACT.ntDone = d => { const n = (ST.nt.notes || {})[d.id]; if (n) ntMark(d.id, n.status !== 'done').then(() => toast(n.status !== 'done' ? 'Note traitée' : 'Remise à traiter')).catch(e => toast('Échec : ' + e.message, 5000)); };
+
+ACT.ntCount = d => {
+  const n = (ST.nt.notes || {})[d.id], it = n && Object.values(n.items || {}).find(x => x && x.id === d.i); if (!it) return;
+  if (!it.counted && !ntEmp(n.empId, n.empName)) return toast('Fiche PT introuvable pour « ' + (n.empName || '?') + ' » : lie-la à RH ou ajoute-la, puis réessaie', 5000);
+  if (!it.counted && !(+it.hours > 0)) return toast('Renseigne d’abord les heures avec « Modifier »', 4000);
+  const by = Store.ntName() || Store.user, g = 'g' + Date.now().toString(36), on = !it.counted;
+  Store.ntUpdate({ [`notes/${n.id}/items/${it.id}/counted`]: on ? true : null, [`notes/${n.id}/log/${g}`]: { t: Date.now(), by: by + ' (PT)', txt: on ? `${ntH(it.hours)} ${it.type === 'sup' ? 'supp.' : 'dues'} ajoutées au total du Récap` : 'Retiré du total du Récap' } })
+    .then(() => toast(on ? 'Ajouté au total du Récap' : 'Retiré du total')).catch(e => toast('Échec : ' + e.message, 5000));
+};
+// Dette issue d'une note : soldée / rouverte (écrit sur la note)
+function ntSettle(key, val) { const p = key.split('|'); return Store.ntUpdate({ [`notes/${p[1]}/items/${p[2]}/settled`]: val ? true : null }); }
+// Modifier une note, même sans en être l'auteur
+ACT.ntEdit = d => {
+  const n = (ST.nt.notes || {})[d.id]; if (!n) return; ST.ntEditId = n.id;
+  const f = (path, label, val, type = 'text', wide) => `<label class="abl"${wide ? ' style="grid-column:1/-1"' : ''}><span>${label}</span><input data-p="${esc(path)}" data-o="${esc(val ?? '')}" data-ty="${type}" type="${type === 'number' ? 'number' : type}" ${type === 'number' ? 'step="0.25" min="0"' : ''} value="${esc(val ?? '')}"></label>`;
+  let body = '';
+  if (n.kind === 'event') {
+    body = `<div class="abc-f">${f('title', 'Titre', n.title, 'text', 1)}${f('date', 'Date', n.date, 'date')}${f('site', 'Site', n.site)}${f('motif', 'Motif', n.motif, 'text', 1)}</div>
+      ${ntLines(n).map(l => `<div class="small muted" style="margin:10px 0 4px"><b>${esc(l.name)}</b></div><div class="abc-f">${f(`lines/${l.id}/start`, 'Début', l.start, 'time')}${f(`lines/${l.id}/end`, 'Fin', l.end, 'time')}</div>`).join('')}`;
+  } else {
+    body = `<div class="abc-f">${f('empName', 'Personne', n.empName, 'text', 1)}</div>` + ntItems(n).map(i => {
+      const t = NT_T[i.type] || NT_T.cas, b = `items/${i.id}/`;
+      let g = f(b + 'date', i.type === 'absence' ? 'Du' : 'Date', i.date, 'date');
+      if (i.type === 'absence') g += f(b + 'to', 'Au (inclus)', i.to, 'date');
+      if (i.type === 'horaires') g += f(b + 'start', 'Début', i.start, 'time') + f(b + 'end', 'Fin', i.end, 'time');
+      if (i.type === 'sup' || i.type === 'dues') g += f(b + 'hours', 'Heures (ex. 1.5 = 1h30)', i.hours, 'number');
+      if (i.type === 'echange') g += f(b + 'withName', 'Avec', i.withName) + f(b + 'backDate', 'Rendu le', i.backDate, 'date');
+      return `<div class="small" style="margin:12px 0 4px"><b>${t.i} ${t.l}</b></div><div class="abc-f">${g}${f(b + 'motif', 'Motif', i.motif, 'text', 1)}</div>`;
+    }).join('');
+  }
+  ST.ntEl = openModal({ title: 'Modifier la note · ' + esc(ntTitle(n)), cls: 'lg', body: `<p class="small muted" style="margin-bottom:6px">Tu peux corriger cette note même si elle a été écrite par ${esc(n.authorName || 'quelqu’un d’autre')}. Le changement est visible sur son téléphone et noté dans l’historique de la note.</p>${body}`,
+    foot: '<button class="btn" data-a="closeModal">Annuler</button><button class="btn pri" data-a="ntSave">Enregistrer</button>' });
+};
+ACT.ntSave = () => {
+  const n = (ST.nt.notes || {})[ST.ntEditId]; if (!n) return; const up = {}, ch = [];
+  $$('[data-p]', ST.ntEl).forEach(inp => { const o = inp.dataset.o, v = inp.value.trim(); if (v === o) return;
+    up[`notes/${n.id}/${inp.dataset.p}`] = v === '' ? null : inp.dataset.ty === 'number' ? parseFloat(v.replace(',', '.')) : v; ch.push(inp.dataset.p.split('/').pop()); });
+  if (!ch.length) { ST.ntEl.remove(); return; }
+  const by = Store.ntName() || Store.user; up[`notes/${n.id}/log/g${Date.now().toString(36)}`] = { t: Date.now(), by: by + ' (PT)', txt: 'Note modifiée dans PT (' + [...new Set(ch)].join(', ') + ')' };
+  Store.ntUpdate(up).then(() => { ST.ntEl.remove(); toast('Note modifiée'); }).catch(e => toast('Échec : ' + e.message + ' — vérifie les règles Firebase (chemin « nt »)', 6000));
+};
 
 /* ── Proposer la modification ── */
 // Chaque proposition : { key, html, ok, opts: [{v,l}] (choix), apply(tx,S,choix), mark: chemin NT à marquer « appliqué » }
