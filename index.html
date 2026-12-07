@@ -457,6 +457,14 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 @media(max-width:760px){.rcnl{min-width:9.5em;font-size:14px}}
 
 .rchead{margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
+.ntb{font-style:normal;display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin-left:4px;border-radius:9px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:800;vertical-align:1px}
+.nth{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);margin:16px 2px 8px;font-weight:700}
+.ntc{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px 11px 16px;margin-bottom:8px;overflow:hidden}
+.ntc::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+.ntc.todo{border-color:color-mix(in srgb,var(--c) 45%,var(--line));background:linear-gradient(100deg,color-mix(in srgb,var(--c) 10%,var(--surface)),var(--surface) 65%)}
+.ntc.done{opacity:.55} .ntc.done::before{background:var(--line2)}
+.ntit{display:flex;gap:9px;align-items:flex-start;margin-top:6px}
+.ntit>i{font-style:normal;flex:0 0 22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
 .rchead .seg{display:flex;width:100%}.rchead .seg button{flex:1;padding-left:6px;padding-right:6px}
 .rcbar{display:flex;align-items:center;gap:8px}.rcbar input[type=date]{flex:1;min-width:0;width:auto!important}
 .rcnav.grow{flex:1;min-width:0}.rcnav .rcnl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -1367,7 +1375,7 @@ const Store = (() => {
     try { auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(go, go); } catch (e) { go(); }
   }
   function signIn(email, pw) { return auth.signInWithEmailAndPassword(email, pw); }
-  function signOut() { stopListen(); mode = 'local'; return auth.signOut(); }
+  function signOut() { stopListen(); if (ntR) { ntR.off(); ntR = null; } mode = 'local'; return auth.signOut(); }
   let ref = null;
   function stopListen() { if (ref) { ref.off(); ref = null; } }
   // Connexion terminée : détecte s'il faut migrer, puis écoute en direct
@@ -1405,12 +1413,23 @@ const Store = (() => {
     try { return JSON.parse(lsGet(LS_HIST) || '[]').reverse(); } catch (e) { return []; }
   }
   async function loadOldRaw() { return db ? (await db.ref('pt_data').once('value')).val() : null; }
+  // Basalte NT (notes prises sur téléphone) : lecture en direct de nt/notes, écriture limitée au statut « traité » et aux marques « appliqué »
+  let ntR = null, ntN = '';
+  function ntWatch(cb) {
+    if (ntR) { ntR.off(); ntR = null; }
+    if (!db || mode !== 'online') return false;
+    try { const u = auth.currentUser; if (u) db.ref('nt/users/' + u.uid + '/name').once('value').then(s => { ntN = s.val() || ''; }, () => {}); } catch (e) {}
+    ntR = db.ref('nt/notes');
+    ntR.on('value', s => cb(s.val() || {}), e => { console.error(e); cb(null, e); });
+    return true;
+  }
+  function ntUpdate(up) { if (!db || mode !== 'online') return Promise.reject(new Error('hors ligne')); return db.ref('nt').update(up); }
 
   return {
     get S() { return S; }, get user() { return user; }, get mode() { return mode; }, get last() { return last; },
     sub: f => subs.push(f), onWarn: f => { warnFn = f; },
     readRH, run, undoInfo, undoLast, dropUndo, setSettings, exportJSON, importJSON, replaceAll, loadLocal, hasFirebase, initFirebase, onAuth, signIn, signOut, goOnline,
-    commitMigration, history, loadOldRaw, setLocalMode() { mode = 'local'; user = 'local'; }
+    commitMigration, history, loadOldRaw, ntWatch, ntUpdate, ntName: () => ntN, setLocalMode() { mode = 'local'; user = 'local'; }
   };
 })();
 
@@ -2683,22 +2702,22 @@ const rcCls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 function rcLabel() {
   const R = ST.rc, a = PT.pdate(R.from), b = PT.pdate(R.to), dm = x => x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   if (R.preset === 'week') return `${dm(a)} – ${dm(b)} ${b.getFullYear()}`;
-  if (R.preset === 'month' || R.preset === 'repl') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
+  if (R.preset === 'month' || R.preset === 'repl' || R.preset === 'notes') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
   return `${a.getFullYear()}`;
 }
 function rcHead() {
-  const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso'], ['repl', 'Remplac.']], pc = R.preset === 'repl' ? 'month' : R.preset;
+  const nTodo = ntTodo(), R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso'], ['repl', 'Remplac.'], ['notes', `Notes${nTodo ? `<i class="ntb">${nTodo}</i>` : ''}`]], pc = R.preset === 'repl' || R.preset === 'notes' ? 'month' : R.preset;
   const pick = R.preset === 'custom'
     ? `<input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">`
     : `<div class="datenav rcn ${pc}"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>
       <button class="btn icon today" data-a="rcNav" data-n="0" title="${pc === 'week' ? 'Cette semaine' : pc === 'month' ? 'Ce mois' : 'Cette année'}" aria-label="Revenir à aujourd'hui">${ICON_TODAY}</button>`;
   return `<div class="rchead"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
-      <div class="rcbar">${pick}<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button>${R.preset === 'repl' ? '<button class="btn sm" data-a="replPdf">PDF</button>' : '<button class="btn sm" data-a="openPrint" data-t="recap">PDF</button>'}</div></div>`;
+      <div class="rcbar">${pick}${R.preset === 'notes' ? '' : `<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button>${R.preset === 'repl' ? '<button class="btn sm" data-a="replPdf">PDF</button>' : '<button class="btn sm" data-a="openPrint" data-t="recap">PDF</button>'}`}</div></div>`;
 }
 ACT.rcNav = d => {
   const R = ST.rc, n = +d.n, a = PT.pdate(n === 0 ? PT.today() : R.from);
   if (R.preset === 'week') { R.from = n === 0 ? PT.mondayOf(PT.today()) : PT.addDays(R.from, 7 * n); R.to = PT.addDays(R.from, 6); }
-  else if (R.preset === 'month' || R.preset === 'repl') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
+  else if (R.preset === 'month' || R.preset === 'repl' || R.preset === 'notes') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
   else if (R.preset === 'year') { R.from = `${a.getFullYear() + n}-01-01`; R.to = `${a.getFullYear() + n}-12-31`; }
   render();
 };
@@ -2712,6 +2731,7 @@ function recapHtml() {
   const R = ST.rc;
   if (R.preset === 'year') return yearHtml();
   if (R.preset === 'repl') return replHtml();
+  if (R.preset === 'notes') return ntHtml();
   const rows = rcRows(), tot = rcSum(rows);
   if (rcNew()) {
     const wk = R.preset === 'week', mo = R.preset === 'month', ctr = (c) => wk ? `${PT.fmtH(c.contrat)}<span class="muted small"> /sem.</span>` : mo ? `${PT.fmtH(c.contrat)}<span class="muted small"> /mois</span>` : PT.fmtH(c.contrat);
@@ -2767,7 +2787,7 @@ ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(R.from || V.date || PT.today()), p = d.p; R.preset = p;
   if (p === 'week') { R.from = PT.mondayOf(PT.dstr(x)); R.to = PT.addDays(R.from, 6); }
-  if (p === 'month' || p === 'repl') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
+  if (p === 'month' || p === 'repl' || p === 'notes') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
   if (p === 'year') { R.from = `${x.getFullYear()}-01-01`; R.to = `${x.getFullYear()}-12-31`; }
   render();
 };
@@ -3322,6 +3342,185 @@ ACT.replPdf = async () => {
   } catch (e) { toast(e.message, 5000); }
 };
 
+/* ═══ Récap → Notes : demandes notées sur le téléphone avec Basalte NT (nt/notes) ═══
+   À traiter = en surbrillance (tous les mois) · Traitées = grisées, classées par mois de la date concernée.
+   « Proposer la modification » prépare le changement dans le planning ; rien n'est écrit sans validation. */
+ST.nt = { notes: null, err: null };
+const NT_T = {
+  echange: { l: 'Échange', i: '⇄', c: '#60a5fa' }, absence: { l: 'Absence / congé', i: '✈', c: '#c084fc' }, horaires: { l: 'Horaires', i: '◷', c: '#5dd9d3' },
+  sup: { l: 'Heures sup.', i: '+', c: '#4ade80' }, dues: { l: 'Heures dues', i: '−', c: '#ff7f7f' }, event: { l: 'Événement', i: '★', c: '#fbbf24' }, cas: { l: 'Cas particulier', i: '!', c: '#fb923c' }
+};
+const ntItems = n => Object.values(n.items || {}).filter(Boolean).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+const ntLines = n => Object.values(n.lines || {}).filter(Boolean).sort((a, b) => (a.order || 0) - (b.order || 0));
+const ntDate = n => n.kind === 'event' ? n.date || '' : (ntItems(n)[0] || {}).date || '';
+const ntTitle = n => n.kind === 'event' ? (n.title || 'Événement') : (n.empName || (NT_T[(ntItems(n)[0] || {}).type] || NT_T.cas).l);
+const ntTodo = () => Object.values(ST.nt.notes || {}).filter(n => n && n.status !== 'done').length;
+const ntH = h => { const m = Math.round((+h || 0) * 60); return `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`; };
+const ntD = d => d ? fmtDate(d) : '?';
+function ntStart() {
+  Store.ntWatch((v, err) => {
+    if (err) { ST.nt.err = err.message || 'accès refusé'; ST.nt.notes = null; }
+    else { ST.nt.err = null; ST.nt.notes = v || {}; Object.keys(ST.nt.notes).forEach(k => { if (ST.nt.notes[k]) ST.nt.notes[k].id = k; }); }
+    if (V.view === 'recap') render();
+  });
+}
+// Personne de PT correspondant à un nom/identifiant de RH noté dans NT
+function ntEmp(rhId, name) {
+  const all = Object.values(S_().employees);
+  if (rhId) { const e = all.find(x => x.rhId === rhId); if (e) return e; }
+  const n = PT.norm(name || ''); if (!n) return null;
+  const exact = all.filter(e => PT.norm(`${e.prenom} ${e.nom}`) === n || PT.norm(`${e.nom} ${e.prenom}`) === n);
+  if (exact.length === 1) return exact[0];
+  const ini = n.match(/^(.+) (\w)\.?$/);   // « Nicolas H. »
+  const byP = all.filter(e => e.active !== false && (PT.norm(e.prenom) === n || (ini && PT.norm(e.prenom) === ini[1] && PT.norm(e.nom).charAt(0) === ini[2])));
+  return byP.length === 1 ? byP[0] : null;
+}
+function ntItemText(it) {
+  switch (it.type) {
+    case 'echange': return `Échange avec <b>${esc(it.withName || '?')}</b> le ${ntD(it.date)}${it.backDate ? ` · rendu le ${ntD(it.backDate)}` : ''}`;
+    case 'absence': return it.to && it.to !== it.date ? `Absent du ${ntD(it.date)} au ${ntD(it.to)}` : `Absent le ${ntD(it.date)}`;
+    case 'horaires': return `<b>${esc(it.start || '?')} – ${esc(it.end || '?')}</b> le ${ntD(it.date)}`;
+    case 'sup': return `<b>+ ${ntH(it.hours)}</b> le ${ntD(it.date)} <span class="muted small">(à reporter au pointage)</span>`;
+    case 'dues': return `Doit <b>${ntH(it.hours)}</b> · ${ntD(it.date)} <span class="muted small">(à reporter au pointage)</span>`;
+    default: return ntD(it.date);
+  }
+}
+function ntAlert(n) {
+  if (n.status === 'done') return '<span class="chip ok">Traité</span>';
+  const d = ntDate(n); if (!d) return '';
+  const k = Math.round((PT.pdate(d) - PT.pdate(PT.today())) / 864e5);
+  return k < 0 ? '<span class="chip bad">Dépassé</span>' : k === 0 ? '<span class="chip bad">Aujourd’hui</span>' : k <= 3 ? `<span class="chip bad">J-${k}</span>` : k <= 7 ? `<span class="chip warn">J-${k}</span>` : '';
+}
+const NT_CAN = ['echange', 'absence', 'horaires'];
+const ntCanPropose = n => n.kind === 'event' ? ntLines(n).some(l => !l.applied) : ntItems(n).some(i => NT_CAN.includes(i.type) && !i.applied);
+function ntCard(n) {
+  const done = n.status === 'done', col = n.kind === 'event' ? NT_T.event.c : (NT_T[(ntItems(n)[0] || {}).type] || NT_T.cas).c;
+  const body = n.kind === 'event'
+    ? `<div class="ntit"><i style="--c:${NT_T.event.c}">${NT_T.event.i}</i><div>${ntD(n.date)}${n.site ? ' · ' + esc(n.site) : ''}${n.motif ? `<div class="muted small">${esc(n.motif)}</div>` : ''}
+        <div class="small" style="margin-top:3px">${ntLines(n).map(l => `${esc(l.name)} <b>${esc(l.start || '?')}–${esc(l.end || '?')}</b>${l.applied ? ' <span class="chip ok">au planning</span>' : ''}`).join(' · ')}</div></div></div>`
+    : ntItems(n).map(i => `<div class="ntit"><i style="--c:${(NT_T[i.type] || NT_T.cas).c}">${(NT_T[i.type] || NT_T.cas).i}</i><div>${ntItemText(i)}${i.applied ? ' <span class="chip ok">appliqué</span>' : ''}${i.motif ? `<div class="muted small">${esc(i.motif)}</div>` : ''}</div></div>`).join('');
+  return `<div class="ntc ${done ? 'done' : 'todo'}" style="--c:${col}">
+    <div class="row"><b class="grow">${esc(ntTitle(n))}</b>${ntAlert(n)}</div>${body}
+    <div class="row wrap" style="margin-top:8px"><span class="muted small grow">Notée par ${esc(n.authorName || '?')}${done && n.doneBy ? ` · traitée par ${esc(n.doneBy)}` : ''}</span>
+      ${!done && ntCanPropose(n) ? `<button class="btn sm" data-a="ntPropose" data-id="${esc(n.id)}">Proposer la modification</button>` : ''}
+      <button class="btn sm ${done ? '' : 'pri'}" data-a="ntDone" data-id="${esc(n.id)}">${done ? 'Remettre à traiter' : '✓ Traité'}</button></div></div>`;
+}
+function ntHtml() {
+  const R = ST.rc;
+  if (ST.nt.err) return `<div class="pad">${rcHead()}<div class="warn-box">Notes Basalte NT illisibles : ${esc(ST.nt.err)}. Vérifie les règles Firebase (chemin « nt »).</div></div>`;
+  if (!ST.nt.notes) return `<div class="pad">${rcHead()}<div class="empty">${Store.mode === 'online' ? 'Chargement des notes…' : 'Connecte-toi en ligne pour voir les notes de Basalte NT.'}</div></div>`;
+  const all = Object.values(ST.nt.notes).filter(Boolean), ym = R.from.slice(0, 7);
+  const todo = all.filter(n => n.status !== 'done').sort((a, b) => (ntDate(a) || '9').localeCompare(ntDate(b) || '9'));
+  const done = all.filter(n => n.status === 'done' && ntDate(n).slice(0, 7) === ym).sort((a, b) => ntDate(a).localeCompare(ntDate(b)));
+  const mName = `${PT.MONTHS[+ym.slice(5) - 1].toLowerCase()} ${ym.slice(0, 4)}`;
+  return `<div class="pad">${rcHead()}
+    <h3 class="nth">À traiter <span class="muted">· ${todo.length}</span></h3>
+    ${todo.map(ntCard).join('') || '<div class="empty" style="padding:18px">Rien à traiter.</div>'}
+    <h3 class="nth">Traitées en ${mName} <span class="muted">· ${done.length}</span></h3>
+    ${done.map(ntCard).join('') || `<div class="muted small" style="padding:4px 2px 14px">Aucune note traitée pour ${mName}. Change de mois avec ‹ ›.</div>`}
+    <p class="small muted" style="margin-top:8px;line-height:1.5">Les notes sont prises sur le téléphone avec <b>Basalte NT</b>. <b>Proposer la modification</b> prépare l’absence, l’échange ou les horaires dans le planning : tu vérifies avant d’appliquer, et l’opération peut être annulée. Les heures sup. et heures dues servent de rappel pour le pointage.</p></div>`;
+}
+function ntMark(id, done) {
+  const n = (ST.nt.notes || {})[id]; if (!n) return Promise.resolve();
+  const by = Store.ntName() || Store.user, g = 'g' + Date.now().toString(36);
+  return Store.ntUpdate({ [`notes/${id}/status`]: done ? 'done' : 'todo', [`notes/${id}/doneBy`]: done ? by : null, [`notes/${id}/doneAt`]: done ? Date.now() : null,
+    [`notes/${id}/log/${g}`]: { t: Date.now(), by: by + ' (PT)', txt: done ? 'Marqué comme traité' : 'Remis à traiter' } });
+}
+ACT.ntDone = d => { const n = (ST.nt.notes || {})[d.id]; if (n) ntMark(d.id, n.status !== 'done').then(() => toast(n.status !== 'done' ? 'Note traitée' : 'Remise à traiter')).catch(e => toast('Échec : ' + e.message, 5000)); };
+
+/* ── Proposer la modification ── */
+// Chaque proposition : { key, html, ok, opts: [{v,l}] (choix), apply(tx,S,choix), mark: chemin NT à marquer « appliqué » }
+function ntProposals(n) {
+  const S = S_(), out = [];
+  const occLbl = o => `${fmtDate(o.date)} ${o.start}–${o.end} · ${placeLabel(o.site, o.pole)}`;
+  const memb = e => (e.memberships || []).filter(m => m.site && m.pole);
+  if (n.kind === 'event') {
+    ntLines(n).filter(l => !l.applied).forEach(l => {
+      const e = ntEmp(l.empId, l.name), key = 'l' + l.id, mark = `notes/${n.id}/lines/${l.id}/applied`;
+      if (!e) return out.push({ key, ok: false, html: `<b>${esc(l.name)}</b> : fiche PT introuvable (lie-la à RH ou ajoute-la à la main).` });
+      if (!l.start || !l.end) return out.push({ key, ok: false, html: `<b>${esc(l.name)}</b> : heures de début et de fin manquantes.` });
+      const sites = n.site ? [n.site] : [...new Set(memb(e).map(m => m.site))].concat(PT.SITES).filter((v, i, a) => a.indexOf(v) === i);
+      const same = PT.occurrences(S, e.id, n.date).find(o => o.start === l.start && o.end === l.end);
+      if (same) return out.push({ key, ok: false, html: `<b>${esc(short(e))}</b> ${l.start}–${l.end} : déjà au planning (${esc(placeLabel(same.site, same.pole))}).`, markOnly: mark });
+      out.push({ key, ok: true, mark, html: `Ajouter <b>${esc(short(e))}</b> le ${fmtDate(n.date)} de <b>${l.start} à ${l.end}</b> · pôle ${esc(poleLabel('EVENEMENT'))}`,
+        opts: sites.map(s => ({ v: s, l: s })), apply: (tx, S2, site) => { tx.put('extras', PT.uid('t'), { empId: e.id, site, pole: 'EVENEMENT', date: n.date, start: l.start, end: l.end, tag: null });
+          tx.log(`Basalte NT · ${n.title || 'Événement'} : ${PT.nameOf(S2, e.id)} ${l.start}-${l.end} le ${n.date}`); } });
+    });
+    return out;
+  }
+  const e = ntEmp(n.empId, n.empName);
+  ntItems(n).filter(i => NT_CAN.includes(i.type) && !i.applied).forEach(it => {
+    const key = 'i' + it.id, mark = `notes/${n.id}/items/${it.id}/applied`;
+    if (!e) return out.push({ key, ok: false, html: `<b>${esc(n.empName || '?')}</b> : fiche PT introuvable (lie-la à RH ou ajoute-la à la main).` });
+    if (it.type === 'absence') {
+      const to = it.to && it.to >= it.date ? it.to : it.date;
+      const ex = Object.values(S.absences).find(a => a.empId === e.id && a.from <= to && a.to >= it.date);
+      if (ex) return out.push({ key, ok: false, markOnly: mark, html: `Absence de <b>${esc(short(e))}</b> : déjà enregistrée dans PT du ${fmtDate(ex.from)} au ${fmtDate(ex.to)}.` });
+      const guess = /cong|vacan|cp\b/i.test(it.motif || '') ? 'cp' : /injust|sans pr/i.test(it.motif || '') ? 'injust' : 'autre';
+      return out.push({ key, ok: true, mark, html: `Absence de <b>${esc(short(e))}</b> du ${fmtDate(it.date)} au ${fmtDate(to)}${it.motif ? ` · <span class="muted">${esc(it.motif)}</span>` : ''}`,
+        opts: ['cp', 'autre', 'injust'].map(v => ({ v, l: absLabel(v), on: v === guess })),
+        apply: (tx, S2, type) => { tx.put('absences', PT.uid('a'), { empId: e.id, from: it.date, to, site: null, pole: null, ...(type !== 'cp' ? { type } : {}) });
+          tx.log(`Basalte NT · absence : ${PT.nameOf(S2, e.id)} du ${it.date} au ${to} (${absLabel(type)})`); } });
+    }
+    if (it.type === 'horaires') {
+      const occ = PT.occurrences(S, e.id, it.date);
+      if (!it.start || !it.end) return out.push({ key, ok: false, html: `Horaires de <b>${esc(short(e))}</b> : début ou fin manquant dans la note.` });
+      if (occ.length) return out.push({ key, ok: true, mark, html: `Mettre <b>${esc(short(e))}</b> de <b>${it.start} à ${it.end}</b> le ${fmtDate(it.date)} (ce jour seulement)`,
+        opts: occ.map((o, i) => ({ v: String(i), l: 'Créneau actuel : ' + occLbl(o) })),
+        apply: (tx, S2, i) => PT.editOccurrence(tx, S2, PT.occurrences(S2, e.id, it.date)[+i], it.start, it.end, 'once') });
+      const ms = memb(e);
+      return out.push({ key, ok: true, mark, html: `Aucun créneau de <b>${esc(short(e))}</b> le ${fmtDate(it.date)} : ajouter un créneau ponctuel de <b>${it.start} à ${it.end}</b>`,
+        opts: (ms.length ? ms : PT.SITES.map(s => ({ site: s, pole: 'ACCUEIL' }))).map(m => ({ v: m.site + '|' + m.pole, l: placeLabel(m.site, m.pole) })),
+        apply: (tx, S2, v) => { const [site, pole] = v.split('|'); tx.put('extras', PT.uid('t'), { empId: e.id, site, pole, date: it.date, start: it.start, end: it.end, tag: null });
+          tx.log(`Basalte NT · horaires : ${PT.nameOf(S2, e.id)} ${it.start}-${it.end} le ${it.date}`); } });
+    }
+    if (it.type === 'echange') {
+      const w = ntEmp(it.withId, it.withName);
+      if (!w) return out.push({ key, ok: false, html: `Échange : fiche PT de <b>${esc(it.withName || '?')}</b> introuvable.` });
+      const o1 = PT.occurrences(S, e.id, it.date).filter(o => !o.cover);
+      if (!o1.length) return out.push({ key, ok: false, html: `Échange : <b>${esc(short(e))}</b> n’a pas de créneau libre le ${fmtDate(it.date)}. Fais-le à la main dans le planning.` });
+      const o2 = it.backDate ? PT.occurrences(S, w.id, it.backDate).filter(o => !o.cover) : [];
+      const opts = [];
+      o1.forEach((a, i) => { if (it.backDate && o2.length) o2.forEach((b, j) => opts.push({ v: i + '|' + j, l: `${short(w)} prend ${occLbl(a)} · ${short(e)} rend ${occLbl(b)}` }));
+        else opts.push({ v: i + '|', l: `${short(w)} prend ${occLbl(a)}` }); });
+      return out.push({ key, ok: true, mark, html: `Échange : <b>${esc(short(e))}</b> ⇄ <b>${esc(short(w))}</b> le ${fmtDate(it.date)}${it.backDate ? (o2.length ? ` · rendu le ${fmtDate(it.backDate)}` : ` · <span class="muted">rien à rendre trouvé le ${fmtDate(it.backDate)} (créneau de ${esc(short(w))} introuvable)</span>`) : ''}`,
+        opts, apply: (tx, S2, v) => {
+          const [i, j] = v.split('|');
+          PT.setCover(tx, S2, PT.occurrences(S2, e.id, it.date).filter(o => !o.cover)[+i], w.id, true);
+          if (j !== '' && j != null && it.backDate) { const b = PT.occurrences(S2, w.id, it.backDate).filter(o => !o.cover)[+j]; if (b) PT.setCover(tx, S2, b, e.id, true); }
+        } });
+    }
+  });
+  return out;
+}
+ACT.ntPropose = d => {
+  const n = (ST.nt.notes || {})[d.id]; if (!n) return;
+  const P = ntProposals(n);
+  const el = openModal({ title: 'Proposer la modification · ' + esc(ntTitle(n)), cls: 'lg', body: `
+    <p class="small muted" style="margin-bottom:10px">Coche ce qui doit être appliqué au planning. Rien n’est modifié avant « Appliquer ».</p>
+    ${P.map(p => `<div class="card" style="margin-bottom:8px;${p.ok ? '' : 'opacity:.75'}"><label class="row" style="align-items:flex-start;gap:10px;cursor:${p.ok ? 'pointer' : 'default'}">
+      ${p.ok ? `<input type="checkbox" data-k="${p.key}" checked style="margin-top:3px">` : '<span class="chip warn">!</span>'}<span class="grow">${p.html}</span></label>
+      ${p.ok && p.opts && p.opts.length > 1 ? `<select data-o="${p.key}" style="margin-top:8px;width:100%">${p.opts.map(o => `<option value="${esc(o.v)}"${o.on ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select>` : ''}
+      ${p.ok && p.opts && p.opts.length === 1 ? `<div class="small muted" style="margin-top:6px">${esc(p.opts[0].l)}</div>` : ''}</div>`).join('') || '<div class="empty">Rien à proposer pour cette note.</div>'}`,
+    foot: `<button class="btn" data-x="no">Annuler</button>${P.some(p => p.ok) ? '<button class="btn pri" data-x="go">Appliquer</button>' : ''}` });
+  el.addEventListener('click', async e => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'no') return el.remove();
+    const chosen = P.filter(p => p.ok && $(`[data-k="${p.key}"]`, el) && $(`[data-k="${p.key}"]`, el).checked);
+    if (!chosen.length) return toast('Rien de coché');
+    const val = p => { const s = $(`[data-o="${p.key}"]`, el); return s ? s.value : (p.opts && p.opts[0] ? p.opts[0].v : null); };
+    try {
+      Store.run((tx, S) => { chosen.forEach(p => p.apply(tx, S, val(p))); }, { undo: 'Basalte NT · ' + ntTitle(n) });
+    } catch (err) { console.error(err); return toast('Échec : ' + err.message, 6000); }
+    el.remove();
+    const up = {}; chosen.concat(P.filter(p => p.markOnly)).forEach(p => { up[p.mark || p.markOnly] = { t: Date.now(), by: Store.ntName() || Store.user }; });
+    up[`notes/${n.id}/log/g${Date.now().toString(36)}`] = { t: Date.now(), by: (Store.ntName() || Store.user) + ' (PT)', txt: `Appliqué au planning (${chosen.length})` };
+    Store.ntUpdate(up).catch(() => {});
+    render();
+    if (await confirmBox(`${chosen.length} modification(s) appliquée(s) au planning. Tu peux l’annuler avec « Annuler cette opération ».<br><br>Marquer la note comme <b>traitée</b> ?`, 'Marquer traitée', false)) ntMark(n.id, true).then(() => toast('Note traitée'));
+  });
+};
+
 /* ═══════════════════════════════════════════════════════════
    8. DÉMARRAGE — connexion, reprise des anciennes données, premier affichage
 ═══════════════════════════════════════════════════════════ */
@@ -3352,7 +3551,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { we
     if (!u) { showLogin(true); render(); return; }
     showLogin(false);
     const pending = await Store.goOnline(u);
-    render(); weekendAuto(); rhWatch(true);
+    render(); weekendAuto(); rhWatch(true); ntStart();
     if (pending && (pending.report.employeesNew > 0)) migrationPrompt(pending);
   });
   go.addEventListener('click', async () => {
