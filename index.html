@@ -1956,6 +1956,7 @@ ACT.gotoMonth = d => { V.date = d.d; V.view = 'month'; render(); };
 
 /* ── Créneau : détail, remplacement, échange, horaires, suppression ── */
 ACT.openSlot = (d) => {
+  ST.slotDebt = null;
   const b = ST.blocks[d.k]; if (!b) return;
   ST.slot = b;
   ST.slotEl = openModal({ title: '', body: '' });
@@ -1970,12 +1971,13 @@ function slotView() {
     body: `<div class="card" style="margin-bottom:12px"><div class="row"><div class="avatar" style="background:${b.w.color};color:#08111f">${esc(initials(b.w))}</div>
         <div class="grow"><b>${esc(full(b.w))}</b><div class="small muted">${esc(b.place)} · ${PT.fmtH(o.mins)}${o.kind === 'extra' ? ' · créneau ponctuel' : ' · créneau récurrent'}</div></div>
         <span class="chip ${st[1]}">${st[0]}</span></div>
-      ${o.cover ? `<div class="small muted" style="margin-top:8px">Titulaire : <b>${esc(full(b.ow))}</b> — ${o.cover.exchangeId ? 'échange' : 'remplacement'}</div>` : ''}
+      ${o.cover ? `<div class="small muted" style="margin-top:8px">Titulaire : <b>${esc(full(b.ow))}</b> — ${o.cover.exchangeId ? 'échange' : 'remplacement'}${o.cover.exchangeId ? '' : o.cover.debtCleared ? ' · heures non comptabilisées comme dues' : ' · heures comptabilisées comme dues'}</div>` : ''}
       <div class="small muted" style="margin-top:6px">Cette semaine : ${PT.fmtH(wk.total)} (seuil ${PT.fmtH(PT.thresholdMins(S, b.w))})</div></div>
       ${b.conflict ? `<div class="warn-box">⚠ ${esc(short(b.w))} est déjà placé·e à la même heure ailleurs :<br>${PT.commitments(S, b.workerId, o.date).filter(c => PT.overlap(c.start, c.end, o.start, o.end)).map(c => `${placeLabel(c.site, c.pole)} ${c.start}–${c.end}`).join('<br>')}</div>` : ''}
       <div class="row wrap">
         <button class="btn pri" data-a="slotPick" data-m="cover">${o.cover ? 'Changer le remplaçant' : 'Remplacer'}</button>
         <button class="btn" data-a="slotPick" data-m="exchange">Échanger</button>
+        ${o.cover && o.cover.exchangeId ? '' : '<button class="btn" data-a="slotAbs">Absence</button>'}
         ${o.cover ? '<button class="btn" data-a="slotUncover">Annuler le remplacement</button>' : ''}
         <button class="btn" data-a="slotEdit">Modifier les horaires</button>
         <button class="btn bad" data-a="slotDelete">Supprimer</button></div>`,
@@ -1997,11 +1999,30 @@ ACT.slotPick = d => {
   });
 };
 ACT.slotBack = () => slotView();
+ACT.slotAbs = () => {
+  const b = ST.slot, o = b.o, el = ST.slotEl, cur = o.cover ? (o.cover.debtCleared ? '1' : '0') : null;
+  const opt = (v, t, sub) => `<div class="pick" data-a="slotAbsSet" data-v="${v}"><div class="grow"><b>${t}</b>${cur === v ? ' <span class="chip ok">actuel</span>' : ''}<div class="small muted">${sub}</div></div></div>`;
+  setModal(el, {
+    title: `Absence · ${fmtDate(o.date)} ${o.start}–${o.end}`,
+    body: `<p class="small muted" style="margin-bottom:10px">${esc(full(b.ow))} est absent·e sur ce créneau. ${o.cover ? 'Que faire de ces heures ?' : 'Choisis comment compter ces heures, puis le remplaçant.'}</p>
+      ${opt('0', 'Comptabiliser comme heures dues', `${esc(short(b.ow))} doit ces heures (elles sont retirées de son total).`)}
+      ${opt('1', 'Ne pas comptabiliser', 'Aucune heure due : le créneau est simplement repris par le remplaçant.')}`,
+    foot: '<button class="btn" data-a="slotBack">Retour</button>'
+  });
+};
+ACT.slotAbsSet = d => {
+  const o = ST.slot.o;
+  if (o.cover) {
+    Store.run((tx, S) => { const c = S.covers[o.cover.id]; if (c) { tx.put('covers', c.id, { ...c, debtCleared: d.v === '1' }); tx.log(`Absence : heures ${d.v === '1' ? 'non comptabilisées' : 'comptabilisées comme dues'} — ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end})`); } });
+    ST.slotEl.remove(); toast('Enregistré'); render();
+  } else { ST.slotDebt = d.v; ACT.slotPick({ m: 'cover' }); }
+};
 ACT.slotSetCover = async (d) => {
   const b = ST.slot, o = b.o, S = S_();
   const conf = PT.conflictsFor(S, d.id, o.date, o.start, o.end, o.cover && o.cover.id);
   if (conf.length && !(await confirmBox(`${esc(full(emp(d.id)))} est déjà placé·e à cette heure (${conf.map(c => placeLabel(c.site, c.pole) + ' ' + c.start + '–' + c.end).join(', ')}). Continuer quand même ?`, 'Continuer', false))) return;
-  Store.run((tx) => PT.setCover(tx, S, { empId: o.empId, site: o.site, pole: o.pole, date: o.date, start: o.start, end: o.end }, d.id, d.x === '1'));
+  const debt = ST.slotDebt; ST.slotDebt = null;
+  Store.run((tx) => PT.setCover(tx, S, { empId: o.empId, site: o.site, pole: o.pole, date: o.date, start: o.start, end: o.end }, d.id, d.x === '1', debt === '1' ? { debtCleared: true } : undefined));
   ST.slotEl.remove(); toast('Enregistré'); render();
 };
 ACT.slotUncover = () => {
