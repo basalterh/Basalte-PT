@@ -2749,8 +2749,12 @@ ACT.rcNav = d => {
   if (R.preset === 'week') { R.from = n === 0 ? PT.mondayOf(PT.today()) : PT.addDays(R.from, 7 * n); R.to = PT.addDays(R.from, 6); }
   else if (R.preset === 'month' || R.preset === 'repl' || R.preset === 'notes') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
   else if (R.preset === 'year') { R.from = `${a.getFullYear() + n}-01-01`; R.to = `${a.getFullYear() + n}-12-31`; }
+  // date de repère : on y revient en changeant d'onglet (Semaine / Mois / Année) au lieu de repartir du début de la période affichée
+  if (R.preset === 'year') { const an = PT.pdate(n === 0 ? PT.today() : (R.anchor || R.from)); R.anchor = n === 0 ? PT.today() : PT.dstr(new Date(an.getFullYear() + n, an.getMonth(), 1)); }
+  else R.anchor = rcFocus(R.from, R.to);
   render();
 };
+const rcFocus = (f, t) => { const td = PT.today(); return td >= f && td <= t ? td : f; };
 function rcBanner(ids) {
   const S = S_(), no = ids.map(id => S.employees[id]).filter(e => e && !e.contractMonthMins);
   return no.length ? `<div class="banner warn" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--warn,#e8b03a);border-radius:10px;font-size:13px">⚠ Heures par mois pas encore reprises dans PT pour ${no.map(e => esc(e.prenom + ' ' + e.nom)).join(', ')} : seuil mensuel calculé automatiquement (heures/semaine × 52 ÷ 12). Si RH les renseigne déjà, lancez la synchronisation et cochez « Heures / mois ». <button class="btn sm" data-a="openRh" style="margin-left:6px">Synchroniser avec RH</button></div>` : '';
@@ -2815,13 +2819,13 @@ function yearHtml() {
 ACT.rcYr = d => { const R = ST.rc; R.open = R.open || {}; R.open[d.id] = !R.open[d.id]; render(); };
 ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
-  const R = ST.rc, x = PT.pdate(R.from || V.date || PT.today()), p = d.p; R.preset = p;
+  const R = ST.rc, x = PT.pdate(R.anchor || R.from || V.date || PT.today()), p = d.p; R.preset = p; if (!R.anchor) R.anchor = PT.dstr(x);
   if (p === 'week') { R.from = PT.mondayOf(PT.dstr(x)); R.to = PT.addDays(R.from, 6); }
   if (p === 'month' || p === 'repl' || p === 'notes') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
   if (p === 'year') { R.from = `${x.getFullYear()}-01-01`; R.to = `${x.getFullYear()}-12-31`; }
   render();
 };
-ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.rc.to < ST.rc.from) ST.rc.to = ST.rc.from; render(); };
+ACT.rcDate = (d, t) => { ST.rc[d.k] = t.value; ST.rc.preset = 'custom'; if (ST.rc.to < ST.rc.from) ST.rc.to = ST.rc.from; ST.rc.anchor = ST.rc.from; render(); };
 ACT.rcCsv = () => {
   const f = n => (n / 60).toFixed(2).replace('.', ','), R = ST.rc;
   let csv;
