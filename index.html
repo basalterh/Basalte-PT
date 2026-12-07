@@ -806,6 +806,15 @@ function hours(S, empId, from, to, f = {}) {
   });
   return { own, taken, total: own + taken, sup, dues };
 }
+/* Heures dues : liste des créneaux remplacés (hors échange, absence, effacés) avec la raison saisie */
+function duesItems(S, empId, from, to) {
+  const out = [];
+  rangeDays(from, to).forEach(date => occurrences(S, empId, date).forEach(o => {
+    if (o.cover && !o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole))
+      out.push({ date, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole, coverId: o.cover.coverId, reason: o.cover.reason || '' });
+  }));
+  return out;
+}
 /* Détail des heures d'une personne : d'où viennent ses chiffres (pour les infobulles du récap) */
 function hoursDetail(S, empId, from, to, f = {}) {
   const own = {}, covered = {}, dues = {}, taken = {};
@@ -889,7 +898,7 @@ function calcWeekly(S, empId, from, to) {
   const reelles = h.total - abs + lv.mins, rendre = h.dues || 0, dues = inj + rendre;
   // heures supp = réelles au-delà du contrat ; les heures reprises à quelqu'un d'autre (hors échange) sont toujours des heures supp, même si la semaine reste sous le contrat
   const ponct = ponctMins(S, empId, from, to), sup = (h.sup || 0) + ponct;
-  return { contrat, full, ponct, reprises: h.sup || 0, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, dues: h.dues, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, injust: inj, manque: 0, dues, sup, total: sup - dues };
+  return { contrat, full, ponct, reprises: h.sup || 0, reelles, ecart: reelles - contrat, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, absent: abs, rendre, injust: inj, manque: 0, dues, sup, total: sup - dues };
 }
 // Shifts ponctuels (hors rotation week-end, qui reste un shift type) faits en plus du planning récurrent
 function ponctMins(S, empId, from, to) {
@@ -926,7 +935,7 @@ function weeklyReport(S, empId, from, to) {
   const seuil0 = thresholdMins(S, emp);
   return weeksIn(from, to).map(w => {
     const h = hours(S, empId, w, addDays(w, 6)), lv = leaveMins(S, empId, w, addDays(w, 6)), worked = h.total - absentOwn(S, empId, w, addDays(w, 6)) + lv.mins, seuil = Math.max(0, seuil0 - lv.neutralMins);
-    return { week: w, worked, own: h.own, taken: h.taken, leave: lv.mins, leaveDays: lv.days, seuil, over: Math.max(0, worked - seuil), under: Math.max(0, seuil - worked) };
+    return { week: w, worked, own: h.own, taken: h.taken, dues: h.dues, leave: lv.mins, leaveDays: lv.days, seuil, over: Math.max(0, worked - seuil), under: Math.max(0, seuil - worked) };
   });
 }
 function recupBalance(S, empId, from, to) {
@@ -1257,7 +1266,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, absKind, calcWeekly, calcMonthView, coverMins, slotPoste, empPostes, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, duesItems, absKind, calcWeekly, calcMonthView, coverMins, slotPoste, empPostes, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -1956,7 +1965,7 @@ ACT.gotoMonth = d => { V.date = d.d; V.view = 'month'; render(); };
 
 /* ── Créneau : détail, remplacement, échange, horaires, suppression ── */
 ACT.openSlot = (d) => {
-  ST.slotDebt = null;
+  ST.slotDebt = null; ST.slotReason = '';
   const b = ST.blocks[d.k]; if (!b) return;
   ST.slot = b;
   ST.slotEl = openModal({ title: '', body: '' });
@@ -2005,24 +2014,25 @@ ACT.slotAbs = () => {
   setModal(el, {
     title: `Absence · ${fmtDate(o.date)} ${o.start}–${o.end}`,
     body: `<p class="small muted" style="margin-bottom:10px">${esc(full(b.ow))} est absent·e sur ce créneau. ${o.cover ? 'Que faire de ces heures ?' : 'Choisis comment compter ces heures, puis le remplaçant.'}</p>
+      <div class="fg" style="margin-bottom:10px"><label class="f">Raison (facultatif)</label><input id="abs_r" placeholder="Ex. : retard, absence non justifiée…" value="${esc((o.cover && o.cover.reason) || ST.slotReason || '')}"></div>
       ${opt('0', 'Comptabiliser comme heures dues', `${esc(short(b.ow))} doit ces heures (elles sont retirées de son total).`)}
       ${opt('1', 'Ne pas comptabiliser', 'Aucune heure due : le créneau est simplement repris par le remplaçant.')}`,
     foot: '<button class="btn" data-a="slotBack">Retour</button>'
   });
 };
 ACT.slotAbsSet = d => {
-  const o = ST.slot.o;
+  const o = ST.slot.o, reason = ($('#abs_r', ST.slotEl) || {}).value || '';
   if (o.cover) {
-    Store.run((tx, S) => { const c = S.covers[o.cover.id]; if (c) { tx.put('covers', c.id, { ...c, debtCleared: d.v === '1' }); tx.log(`Absence : heures ${d.v === '1' ? 'non comptabilisées' : 'comptabilisées comme dues'} — ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end})`); } });
+    Store.run((tx, S) => { const c = S.covers[o.cover.id]; if (c) { tx.put('covers', c.id, { ...c, debtCleared: d.v === '1', reason: reason.trim() }); tx.log(`Absence : heures ${d.v === '1' ? 'non comptabilisées' : 'comptabilisées comme dues'} — ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end})${reason.trim() ? ' — ' + reason.trim() : ''}`); } });
     ST.slotEl.remove(); toast('Enregistré'); render();
-  } else { ST.slotDebt = d.v; ACT.slotPick({ m: 'cover' }); }
+  } else { ST.slotDebt = d.v; ST.slotReason = reason.trim(); ACT.slotPick({ m: 'cover' }); }
 };
 ACT.slotSetCover = async (d) => {
   const b = ST.slot, o = b.o, S = S_();
   const conf = PT.conflictsFor(S, d.id, o.date, o.start, o.end, o.cover && o.cover.id);
   if (conf.length && !(await confirmBox(`${esc(full(emp(d.id)))} est déjà placé·e à cette heure (${conf.map(c => placeLabel(c.site, c.pole) + ' ' + c.start + '–' + c.end).join(', ')}). Continuer quand même ?`, 'Continuer', false))) return;
-  const debt = ST.slotDebt; ST.slotDebt = null;
-  Store.run((tx) => PT.setCover(tx, S, { empId: o.empId, site: o.site, pole: o.pole, date: o.date, start: o.start, end: o.end }, d.id, d.x === '1', debt === '1' ? { debtCleared: true } : undefined));
+  const debt = ST.slotDebt, reason = ST.slotReason; ST.slotDebt = null; ST.slotReason = '';
+  Store.run((tx) => PT.setCover(tx, S, { empId: o.empId, site: o.site, pole: o.pole, date: o.date, start: o.start, end: o.end }, d.id, d.x === '1', debt != null ? { debtCleared: debt === '1', ...(reason ? { reason } : {}) } : undefined));
   ST.slotEl.remove(); toast('Enregistré'); render();
 };
 ACT.slotUncover = () => {
@@ -2861,9 +2871,9 @@ ACT.rcDetail = d => {
   const rec = Object.values(S.recups).filter(r => r.empId === e.id && r.date >= R.from && r.date <= R.to).sort((a, b) => a.date.localeCompare(b.date));
   ST.rcEmp = e.id;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
-    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${wr.some(w => w.taken) ? 'warn' : ''}">Total heures supp : ${PT.fmtH(wr.reduce((t, w) => t + (w.taken || 0), 0))}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span></div>
+    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${wr.some(w => w.taken) ? 'warn' : ''}">Total heures supp : ${PT.fmtH(wr.reduce((t, w) => t + (w.taken || 0), 0))}</span><span class="chip ${wr.some(w => w.dues) ? 'bad' : ''}">Total heures dues : ${PT.fmtH(wr.reduce((t, w) => t + (w.dues || 0), 0))}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span></div>
     <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures supp à la semaine</th><th class="num">Heures dues</th><th class="num">Total</th></tr></thead><tbody>
-    ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num ${w.dues ? 'neg' : ''}">${PT.fmtH(w.dues || 0)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b>${w.leave ? ' <span class="muted small">(dont congés ' + PT.fmtH(w.leave) + ')</span>' : ''}</td></tr>`).join('')}</tbody></table>
+    ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num ${w.dues ? 'neg' : ''}"${w.dues ? ` style="cursor:help" title="${esc(PT.duesItems(S, e.id, w.week, PT.addDays(w.week, 6)).map(x => `${fmtDate(x.date)} ${x.start}–${x.end} (${PT.fmtH(x.mins)}) — remplacé·e par ${PT.nameOf(S, x.coverId)}${x.reason ? ' — ' + x.reason : ' — aucune raison saisie'}`).join('\n'))}"` : ''}>${PT.fmtH(w.dues || 0)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b>${w.leave ? ' <span class="muted small">(dont congés ' + PT.fmtH(w.leave) + ')</span>' : ''}</td></tr>`).join('')}</tbody></table>
     <h4 style="margin:16px 0 8px">Récupérations</h4>
     ${rec.map(r => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(r.date)}</b> · ${PT.fmtH(r.mins)} <span class="muted small">${esc(r.note || '')}</span></div><button class="x" data-a="rcDelRecup" data-id="${r.id}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune récupération posée sur la période.</div>'}
     <div class="row wrap" style="margin-top:8px"><input type="date" id="rcr_d" style="width:150px" value="${R.to}"><input type="number" id="rcr_h" style="width:100px" step="0.25" min="0.25" placeholder="Heures"><input id="rcr_n" placeholder="Note (optionnel)" style="flex:1;min-width:120px"><button class="btn" data-a="rcAddRecup">Poser</button></div>
