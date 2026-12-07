@@ -2911,7 +2911,7 @@ ACT.rcDetail = d => {
   const e = emp(d.id), S = S_(), R = ST.rc, rb = PT.recupBalance(S, e.id, R.from, R.to), wr = PT.weeklyReport(S, e.id, R.from, R.to);
   const rec = Object.values(S.recups).filter(r => r.empId === e.id && r.date >= R.from && r.date <= R.to).sort((a, b) => a.date.localeCompare(b.date));
   ST.rcEmp = e.id;
-  const carried = PT.duesItems(S, e.id, PT.addDays(R.from, -366), PT.addDays(R.from, -1)).filter(x => !x.settled).map(x => ({ ...x, carried: true })), mine = PT.duesItems(S, e.id, R.from, R.to, true), nSupL = PT.noteAdj(S, e.id, R.from, R.to, 'sup'), nSup = nSupL.reduce((t, x) => t + x.mins, 0), nDuesP = PT.noteAdj(S, e.id, R.from, R.to, 'dues').reduce((t, x) => t + x.mins, 0);
+  const carried = PT.duesItems(S, e.id, PT.addDays(R.from, -366), PT.addDays(R.from, -1), true).filter(x => !x.settled).map(x => ({ ...x, carried: true })), mine = PT.duesItems(S, e.id, R.from, R.to, true), nSupL = PT.noteAdj(S, e.id, R.from, R.to, 'sup'), nSup = nSupL.reduce((t, x) => t + x.mins, 0), nDuesP = PT.noteAdj(S, e.id, R.from, R.to, 'dues').reduce((t, x) => t + x.mins, 0);
   const debts = carried.concat(mine), carry = carried.reduce((t, x) => t + x.mins, 0), duesTot = wr.reduce((t, w) => t + (w.dues || 0), 0) + carry + nDuesP, supTot = wr.reduce((t, w) => t + (w.taken || 0), 0) + nSup;
   const debtRow = x => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(x.date)}</b> ${x.note ? '<span class="chip info">📝 Note</span>' : x.start + '–' + x.end} · ${PT.fmtH(x.mins)}${x.carried ? ' <span class="chip warn">reportée</span>' : ''}<div class="small muted">${x.note ? 'ajoutée depuis une note Basalte NT' + (x.by ? ' de ' + esc(x.by) : '') : x.coverId ? 'remplacé·e par ' + esc(PT.nameOf(S, x.coverId)) : 'sans remplaçant'}${x.reason ? ' · « ' + esc(x.reason) + ' »' : ''}</div></div><span class="chip ${x.settled ? 'ok' : 'bad'}">${x.settled ? 'Soldée' : 'À rembourser'}</span><button class="btn sm" data-a="rcSettle" data-k="${esc(x.key)}" data-v="${x.settled ? 0 : 1}">${x.settled ? 'Rouvrir' : 'Solder'}</button></div>`;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
@@ -3290,7 +3290,8 @@ function rcTip(kind, id) {
       t += inj.length ? `<div class="tp-s">Absence non justifiée</div>` + inj.map(x => ln(`${fmtDate(x.date)} ${x.start}–${x.end}`, x.mins)).join('') : '';
       if (c.rendre) t += `<div class="tp-s">Shifts échangés non rendus</div>` + (d.dues || []).map(x => ln(nm(x.id) + ' a pris', x.mins, sh(x.n))).join('');
       t += noteTip(id, 'dues');
-      if (c.reporte) t += `<div class="tp-s">Dettes reportées (non soldées)</div>` + ln('Reportées des mois précédents', c.reporte);
+      if (c.reporte) { const car = PT.duesItems(S, id, PT.addDays(R.from, -366), PT.addDays(R.from, -1), true).filter(x => !x.settled);
+        t += `<div class="tp-s">Dettes reportées (non soldées)</div>` + car.map(x => ln(`<b>${PT.MONTHS[+x.date.slice(5, 7) - 1]} ${x.date.slice(0, 4)}</b> · ${fmtDate(x.date)}${x.note ? ' · 📝 note' : ''}${x.reason ? ' · « ' + esc(x.reason) + ' »' : ''}`, x.mins)).join('') + sum('Total reporté', c.reporte); }
       if (!c.dues) t += '<div class="muted">Aucune heure due.</div>';
       t += `<div class="tp-f">Heures dues = heures prévues un jour d'absence non justifiée + shifts échangés non rendus. Les congés payés ne comptent pas.</div>`;
     } else {
