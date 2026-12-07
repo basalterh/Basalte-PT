@@ -2708,7 +2708,7 @@ ACT.abSync = async () => {
 ═══════════════════════════════════════════════════════════ */
 
 /* ── Récapitulatif ── */
-ST.rc = (() => { const x = PT.pdate(PT.today()); return { preset: 'month', from: PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), to: PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)) }; })();
+ST.rc = (() => { const x = PT.pdate(PT.today()); return { preset: 'month', anchor: PT.today(), from: PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)), to: PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)) }; })();
 const rcBasis = () => ST.rc.preset === 'month' || ST.rc.preset === 'year' ? 'month' : 'week';
 // Période de référence : durée du contrat pour un CDD (dates de début et de fin connues), année civile pour un CDI
 const rcRange = e => ST.rc.preset === 'year' && e.contractFrom && e.contractTo ? { from: e.contractFrom, to: e.contractTo, cdd: true } : { from: ST.rc.from, to: ST.rc.to, cdd: false };
@@ -2840,12 +2840,9 @@ ACT.rcDetail = d => {
   const rec = Object.values(S.recups).filter(r => r.empId === e.id && r.date >= R.from && r.date <= R.to).sort((a, b) => a.date.localeCompare(b.date));
   ST.rcEmp = e.id;
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
-    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${rb.weekOver ? 'warn' : ''}">Sup. semaine : ${PT.fmtH(rb.weekOver)}</span><span class="chip ${rb.over ? 'warn' : ''}">Sup. mois : ${PT.fmtH(rb.over)}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span><span class="chip ${rb.balance > 0 ? 'ok' : rb.balance < 0 ? 'bad' : ''}">Solde : ${PT.fmtHs(rb.balance)}</span></div>
+    <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${wr.some(w => w.over) ? 'warn' : ''}">Total heures supp / semaine : ${PT.fmtH(wr.reduce((t, w) => t + (w.over || 0), 0))}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span></div>
     <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures en plus</th><th class="num">Total</th><th class="num">Sup.</th></tr></thead><tbody>
     ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b>${w.leave ? ' <span class="muted small">(dont congés ' + PT.fmtH(w.leave) + ')</span>' : ''}</td><td class="num ${w.over ? 'over' : ''}">${w.over ? '+' + PT.fmtH(w.over) : '—'}</td></tr>`).join('')}</tbody></table>
-    <h4 style="margin:16px 0 8px">Mois entiers (contrat annualisé)</h4>
-    <table class="tbl"><thead><tr><th>Mois</th><th class="num">Heures</th><th class="num">Dont congés</th><th class="num">Seuil du mois</th><th class="num">Sup. mois</th></tr></thead><tbody>
-    ${PT.monthlyReport(S, e.id, R.from, R.to).filter(m => !m.skipped).map(m => `<tr><td>${PT.MONTHS[+m.ym.slice(5) - 1]} ${m.ym.slice(0, 4)}</td><td class="num"><b>${PT.fmtH(m.worked)}</b></td><td class="num">${m.leave ? PT.fmtH(m.leave) + ' <span class="muted">(' + m.leaveDays + ' j)</span>' : '—'}</td><td class="num">${PT.fmtH(m.seuil)}${m.prorata ? ' <span class="muted">(prorata)</span>' : ''}</td><td class="num ${m.over ? 'over' : ''}">${m.over ? '+' + PT.fmtH(m.over) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Aucun mois entier dans la période choisie.</td></tr>'}</tbody></table>
     <h4 style="margin:16px 0 8px">Récupérations</h4>
     ${rec.map(r => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(r.date)}</b> · ${PT.fmtH(r.mins)} <span class="muted small">${esc(r.note || '')}</span></div><button class="x" data-a="rcDelRecup" data-id="${r.id}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune récupération posée sur la période.</div>'}
     <div class="row wrap" style="margin-top:8px"><input type="date" id="rcr_d" style="width:150px" value="${R.to}"><input type="number" id="rcr_h" style="width:100px" step="0.25" min="0.25" placeholder="Heures"><input id="rcr_n" placeholder="Note (optionnel)" style="flex:1;min-width:120px"><button class="btn" data-a="rcAddRecup">Poser</button></div>
