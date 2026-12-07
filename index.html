@@ -677,9 +677,10 @@ function weekendTopUp(S, tx, today) {
 }
 
 /* ── 1.6 Absences ────────────────────────────────────────── */
-function absenceOn(S, empId, date, site, pole) {
+function absenceOn(S, empId, date, site, pole, start, end) {
   return (idx(S).absByEmp[empId] || []).find(a =>
-    date >= a.from && date <= a.to && (!a.site || !site || a.site === site) && (!a.pole || !pole || a.pole === pole)) || null;
+    date >= a.from && date <= a.to && (!a.site || !site || a.site === site) && (!a.pole || !pole || a.pole === pole)
+    && (!a.start || !start || (a.start < end && start < a.end))) || null;
 }
 
 /* ── 1.7 Occurrences d'un employé pour un jour ───────────── */
@@ -702,7 +703,7 @@ function occurrences(S, empId, date) {
     out.push({ kind: 'extra', empId, site: x.site, pole: x.pole, date, start: x.start, end: x.end, extraId: x.id, tag: x.tag || null }));
   out.forEach(o => {
     o.cover = ix.coverByOwner[`${empId}|${o.site}|${o.pole}|${date}|${o.start}|${o.end}`] || null;
-    o.status = o.cover ? (o.cover.exchangeId ? 'exchange' : 'ok') : (absenceOn(S, empId, date, o.site, o.pole) ? 'nok' : 'neutral');
+    o.status = o.cover ? (o.cover.exchangeId ? 'exchange' : 'ok') : (absenceOn(S, empId, date, o.site, o.pole, o.start, o.end) ? 'nok' : 'neutral');
     o.mins = dur(o.start, o.end);
   });
   return out.sort((a, b) => t2m(a.start) - t2m(b.start));
@@ -793,7 +794,7 @@ function hours(S, empId, from, to, f = {}) {
       if (!fMatch(f.site, o.site)) return;
       if (!fMatch(f.pole, o.pole)) return;
       if (!o.cover) own += o.mins;
-      else if (!o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole)) dues += o.mins;
+      else if (!o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole, o.start, o.end)) dues += o.mins;
     });
   });
   (ix.coversByCoverer[empId] || []).forEach(c => {
@@ -810,8 +811,9 @@ function hours(S, empId, from, to, f = {}) {
 function duesItems(S, empId, from, to) {
   const out = [];
   rangeDays(from, to).forEach(date => occurrences(S, empId, date).forEach(o => {
-    if (o.cover && !o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole))
+    if (o.cover && !o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole, o.start, o.end))
       out.push({ date, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole, coverId: o.cover.coverId, reason: o.cover.reason || '' });
+    else { const a = absenceOn(S, empId, date, o.site, o.pole, o.start, o.end); if (a && absKind(a) === 'injust') out.push({ date, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole, coverId: o.cover ? o.cover.coverId : null, reason: (o.cover && o.cover.reason) || a.reason || '' }); }
   }));
   return out;
 }
@@ -826,7 +828,7 @@ function hoursDetail(S, empId, from, to, f = {}) {
       if (!o.cover) { const k = `${o.site}|${o.pole}`; (own[k] ||= { site: o.site, pole: o.pole, mins: 0, n: 0 }); own[k].mins += o.mins; own[k].n++; }
       else {
         const k = o.cover.coverId; (covered[k] ||= { id: k, mins: 0, n: 0 }); covered[k].mins += o.mins; covered[k].n++;
-        if (!o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole)) { (dues[k] ||= { id: k, mins: 0, n: 0 }); dues[k].mins += o.mins; dues[k].n++; }
+        if (!o.cover.exchangeId && !o.cover.debtCleared && !absenceOn(S, empId, date, o.site, o.pole, o.start, o.end)) { (dues[k] ||= { id: k, mins: 0, n: 0 }); dues[k].mins += o.mins; dues[k].n++; }
       }
     });
   });
@@ -855,17 +857,19 @@ const daysBetween = (a, b) => Math.round((pdate(b) - pdate(a)) / 86400000) + 1;
 const absKind = a => (a && a.type) || 'cp';
 function leaveMins(S, empId, from, to) {
   const emp = S.employees[empId], per = Math.round(thresholdMins(S, emp) / 6), days = new Set(), neu = new Set();
+  let slotNeu = 0;
   (idx(S).absByEmp[empId] || []).forEach(a => { const k = absKind(a); if (k === 'injust') return;
+    if (a.start) { if (k === 'autre' && a.from >= from && a.from <= to) occurrences(S, empId, a.from).forEach(o => { if (!o.cover && (!a.site || a.site === o.site) && (!a.pole || a.pole === o.pole) && a.start < o.end && o.start < a.end) slotNeu += o.mins; }); return; }
     rangeDays(a.from < from ? from : a.from, a.to > to ? to : a.to).forEach(d => {
       if (dow(d) < 6 && (!emp || !emp.contractFrom || d >= emp.contractFrom) && (!emp || !emp.contractTo || d <= emp.contractTo)) (k === 'cp' ? days : neu).add(d);
     }); });
   neu.forEach(d => { if (days.has(d)) neu.delete(d); });
-  return { days: days.size, mins: days.size * per, neutralDays: neu.size, neutralMins: neu.size * per };
+  return { days: days.size, mins: days.size * per, neutralDays: neu.size, neutralMins: neu.size * per + slotNeu };
 }
 // créneaux prévus pendant un congé (non remplacés) : comptés par le crédit congé, pas deux fois
 function absentOwn(S, empId, from, to) {
   let t = 0;
-  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { if (!o.cover && absenceOn(S, empId, d, o.site, o.pole)) t += o.mins; }));
+  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { if (!o.cover && absenceOn(S, empId, d, o.site, o.pole, o.start, o.end)) t += o.mins; }));
   return t;
 }
 function monthlyReport(S, empId, from, to) {
@@ -886,7 +890,7 @@ function monthlyReport(S, empId, from, to) {
 const weekMinsOf = (S, emp) => Math.round(monthMins(S, emp) * 12 / 52);
 function injustList(S, empId, from, to) {
   const out = [];
-  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { const a = absenceOn(S, empId, d, o.site, o.pole); if (a && absKind(a) === 'injust') out.push({ date: d, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole }); }));
+  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { const a = absenceOn(S, empId, d, o.site, o.pole, o.start, o.end); if (a && absKind(a) === 'injust') out.push({ date: d, start: o.start, end: o.end, mins: o.mins, site: o.site, pole: o.pole }); }));
   return out;
 }
 function calcWeekly(S, empId, from, to) {
@@ -903,7 +907,7 @@ function calcWeekly(S, empId, from, to) {
 // Shifts ponctuels (hors rotation week-end, qui reste un shift type) faits en plus du planning récurrent
 function ponctMins(S, empId, from, to) {
   let t = 0;
-  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { if (!o.cover && o.kind === 'extra' && o.tag !== 'weekend' && !absenceOn(S, empId, d, o.site, o.pole)) t += o.mins; }));
+  rangeDays(from, to).forEach(d => occurrences(S, empId, d).forEach(o => { if (!o.cover && o.kind === 'extra' && o.tag !== 'weekend' && !absenceOn(S, empId, d, o.site, o.pole, o.start, o.end)) t += o.mins; }));
   return t;
 }
 // Vue Mois : contrat = heures du mois ; heures supp = tout ce qui dépasse les shifts récurrents (heures reprises à d'autres hors échange + shifts ponctuels ; les week-ends de rotation restent des shifts types),
@@ -935,7 +939,7 @@ function weeklyReport(S, empId, from, to) {
   const seuil0 = thresholdMins(S, emp);
   return weeksIn(from, to).map(w => {
     const h = hours(S, empId, w, addDays(w, 6)), lv = leaveMins(S, empId, w, addDays(w, 6)), worked = h.total - absentOwn(S, empId, w, addDays(w, 6)) + lv.mins, seuil = Math.max(0, seuil0 - lv.neutralMins);
-    return { week: w, worked, own: h.own, taken: h.taken, dues: h.dues, leave: lv.mins, leaveDays: lv.days, seuil, over: Math.max(0, worked - seuil), under: Math.max(0, seuil - worked) };
+    return { week: w, worked, own: h.own, taken: h.taken, dues: (h.dues || 0) + injustList(S, empId, w, addDays(w, 6)).reduce((t, x) => t + x.mins, 0), leave: lv.mins, leaveDays: lv.days, seuil, over: Math.max(0, worked - seuil), under: Math.max(0, seuil - worked) };
   });
 }
 function recupBalance(S, empId, from, to) {
@@ -1107,7 +1111,7 @@ function replacementReport(S, from, to) {
   const by = {};
   Object.values(S.covers).forEach(c => {
     if (c.exchangeId || c.coverId === c.empId || c.date < from || c.date > to || !S.employees[c.coverId]) return;
-    const a = absenceOn(S, c.empId, c.date, c.site, c.pole), m = coverMins(S, c), full = dur(c.start, c.end);
+    const a = absenceOn(S, c.empId, c.date, c.site, c.pole, c.start, c.end), m = coverMins(S, c), full = dur(c.start, c.end);
     const e = (by[c.coverId] ||= { empId: c.coverId, mins: 0, rows: [], owners: {} });
     e.mins += m; e.owners[c.empId] = (e.owners[c.empId] || 0) + m;
     e.rows.push({ id: c.id, date: c.date, start: c.start, end: c.end, mins: m, full, site: c.site, pole: c.pole, ownerId: c.empId, absType: a ? absKind(a) : null });
@@ -1971,6 +1975,7 @@ ACT.openSlot = (d) => {
   ST.slotEl = openModal({ title: '', body: '' });
   slotView();
 };
+const slotAbsRec = (S, o) => { const a = PT.absenceOn(S, o.empId, o.date, o.site, o.pole, o.start, o.end); return a && a.start ? a : null; };
 function slotView() {
   const b = ST.slot, o = b.o, S = S_(), el = ST.slotEl;
   const st = { ok: ['Remplacé·e', 'ok'], exchange: ['Échange', 'info'], nok: ['Absent·e — non remplacé', 'bad'], neutral: ['Normal', ''] }[o.status];
@@ -1981,12 +1986,14 @@ function slotView() {
         <div class="grow"><b>${esc(full(b.w))}</b><div class="small muted">${esc(b.place)} · ${PT.fmtH(o.mins)}${o.kind === 'extra' ? ' · créneau ponctuel' : ' · créneau récurrent'}</div></div>
         <span class="chip ${st[1]}">${st[0]}</span></div>
       ${o.cover ? `<div class="small muted" style="margin-top:8px">Titulaire : <b>${esc(full(b.ow))}</b> — ${o.cover.exchangeId ? 'échange' : 'remplacement'}${o.cover.exchangeId ? '' : o.cover.debtCleared ? ' · heures non comptabilisées comme dues' : ' · heures comptabilisées comme dues'}</div>` : ''}
+      ${slotAbsRec(S, o) ? `<div class="small muted" style="margin-top:8px">Absence enregistrée sur ce créneau · ${slotAbsRec(S, o).type === 'injust' ? 'heures dues' : 'heures non comptabilisées'}${slotAbsRec(S, o).reason ? ' · « ' + esc(slotAbsRec(S, o).reason) + ' »' : ''}</div>` : ''}
       <div class="small muted" style="margin-top:6px">Cette semaine : ${PT.fmtH(wk.total)} (seuil ${PT.fmtH(PT.thresholdMins(S, b.w))})</div></div>
       ${b.conflict ? `<div class="warn-box">⚠ ${esc(short(b.w))} est déjà placé·e à la même heure ailleurs :<br>${PT.commitments(S, b.workerId, o.date).filter(c => PT.overlap(c.start, c.end, o.start, o.end)).map(c => `${placeLabel(c.site, c.pole)} ${c.start}–${c.end}`).join('<br>')}</div>` : ''}
       <div class="row wrap">
         <button class="btn pri" data-a="slotPick" data-m="cover">${o.cover ? 'Changer le remplaçant' : 'Remplacer'}</button>
         <button class="btn" data-a="slotPick" data-m="exchange">Échanger</button>
         ${o.cover && o.cover.exchangeId ? '' : '<button class="btn" data-a="slotAbs">Absence</button>'}
+        ${slotAbsRec(S, o) ? '<button class="btn" data-a="slotAbsDel">Annuler l\'absence</button>' : ''}
         ${o.cover ? '<button class="btn" data-a="slotUncover">Annuler le remplacement</button>' : ''}
         <button class="btn" data-a="slotEdit">Modifier les horaires</button>
         <button class="btn bad" data-a="slotDelete">Supprimer</button></div>`,
@@ -2007,32 +2014,46 @@ ACT.slotPick = d => {
     foot: '<button class="btn" data-a="slotBack">Retour</button>'
   });
 };
-ACT.slotBack = () => slotView();
+ACT.slotBack = () => { ST.slotDebt = null; slotView(); };
 ACT.slotAbs = () => {
-  const b = ST.slot, o = b.o, el = ST.slotEl, cur = o.cover ? (o.cover.debtCleared ? '1' : '0') : null;
-  const opt = (v, t, sub) => `<div class="pick" data-a="slotAbsSet" data-v="${v}"><div class="grow"><b>${t}</b>${cur === v ? ' <span class="chip ok">actuel</span>' : ''}<div class="small muted">${sub}</div></div></div>`;
+  const b = ST.slot, o = b.o, el = ST.slotEl, S = S_(), sa = slotAbsRec(S, o);
+  const cur = o.cover ? (o.cover.debtCleared ? '1' : '0') : sa ? (sa.type === 'injust' ? '0' : '1') : null;
+  const blk = (v, t, sub) => `<div class="card" style="margin-bottom:8px"><b>${t}</b>${cur === v ? ' <span class="chip ok">actuel</span>' : ''}<div class="small muted" style="margin:2px 0 8px">${sub}</div>
+    <div class="row wrap">${o.cover && !o.cover.exchangeId ? `<button class="btn" data-a="slotAbsSet" data-v="${v}" data-m="keep">Garder ${esc(short(emp(o.cover.coverId)))}</button>` : ''}
+    <button class="btn pri" data-a="slotAbsSet" data-v="${v}" data-m="with">${o.cover ? 'Changer le remplaçant' : 'Avec remplaçant'}</button>
+    <button class="btn" data-a="slotAbsSet" data-v="${v}" data-m="none">Sans remplaçant</button></div></div>`;
   setModal(el, {
     title: `Absence · ${fmtDate(o.date)} ${o.start}–${o.end}`,
-    body: `<p class="small muted" style="margin-bottom:10px">${esc(full(b.ow))} est absent·e sur ce créneau. ${o.cover ? 'Que faire de ces heures ?' : 'Choisis comment compter ces heures, puis le remplaçant.'}</p>
-      <div class="fg" style="margin-bottom:10px"><label class="f">Raison (facultatif)</label><input id="abs_r" placeholder="Ex. : retard, absence non justifiée…" value="${esc((o.cover && o.cover.reason) || ST.slotReason || '')}"></div>
-      ${opt('0', 'Comptabiliser comme heures dues', `${esc(short(b.ow))} doit ces heures (elles sont retirées de son total).`)}
-      ${opt('1', 'Ne pas comptabiliser', 'Aucune heure due : le créneau est simplement repris par le remplaçant.')}`,
+    body: `<p class="small muted" style="margin-bottom:10px">${esc(full(b.ow))} est absent·e sur ce créneau. Un remplaçant n'est pas obligatoire.</p>
+      <div class="fg" style="margin-bottom:10px"><label class="f">Raison (facultatif)</label><input id="abs_r" placeholder="Ex. : retard, absence non justifiée…" value="${esc((o.cover && o.cover.reason) || (sa && sa.reason) || ST.slotReason || '')}"></div>
+      ${blk('0', 'Comptabiliser comme heures dues', `${esc(short(b.ow))} doit ces heures.`)}
+      ${blk('1', 'Ne pas comptabiliser', 'Aucune heure due : ces heures sont neutres.')}`,
     foot: '<button class="btn" data-a="slotBack">Retour</button>'
   });
 };
 ACT.slotAbsSet = d => {
-  const o = ST.slot.o, reason = ($('#abs_r', ST.slotEl) || {}).value || '';
-  if (o.cover) {
-    Store.run((tx, S) => { const c = S.covers[o.cover.id]; if (c) { tx.put('covers', c.id, { ...c, debtCleared: d.v === '1', reason: reason.trim() }); tx.log(`Absence : heures ${d.v === '1' ? 'non comptabilisées' : 'comptabilisées comme dues'} — ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end})${reason.trim() ? ' — ' + reason.trim() : ''}`); } });
+  const o = ST.slot.o, reason = (($('#abs_r', ST.slotEl) || {}).value || '').trim(), debt = d.v === '1';
+  if (d.m === 'keep') {
+    Store.run((tx, S) => { const c = S.covers[o.cover.id]; if (c) { tx.put('covers', c.id, { ...c, debtCleared: debt, reason }); tx.log(`Absence : heures ${debt ? 'non comptabilisées' : 'comptabilisées comme dues'} — ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end})${reason ? ' — ' + reason : ''}`); } });
     ST.slotEl.remove(); toast('Enregistré'); render();
-  } else { ST.slotDebt = d.v; ST.slotReason = reason.trim(); ACT.slotPick({ m: 'cover' }); }
+  } else if (d.m === 'none') {
+    Store.run((tx, S) => {
+      if (o.cover) PT.clearCover(tx, S, o.cover.id);
+      slotAbsClear(tx, S, o);
+      tx.put('absences', PT.uid('a'), { empId: o.empId, from: o.date, to: o.date, site: o.site, pole: o.pole, start: o.start, end: o.end, type: debt ? 'autre' : 'injust', ...(reason ? { reason } : {}) });
+      tx.log(`Absence sans remplaçant : ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end}) — heures ${debt ? 'non comptabilisées' : 'dues'}${reason ? ' — ' + reason : ''}`);
+    });
+    ST.slotEl.remove(); toast('Enregistré'); render();
+  } else { ST.slotDebt = d.v; ST.slotReason = reason; ACT.slotPick({ m: 'cover' }); }
 };
+const slotAbsClear = (tx, S, o) => Object.values(S.absences).filter(a => a.empId === o.empId && a.start && a.from === o.date && a.start === o.start && a.end === o.end && a.site === o.site && a.pole === o.pole).forEach(a => tx.del('absences', a.id));
+ACT.slotAbsDel = () => { const o = ST.slot.o; Store.run((tx, S) => { slotAbsClear(tx, S, o); tx.log(`Absence annulée : ${PT.nameOf(S, o.empId)} le ${o.date} (${o.start}-${o.end})`); }); ST.slotEl.remove(); toast('Absence annulée'); render(); };
 ACT.slotSetCover = async (d) => {
   const b = ST.slot, o = b.o, S = S_();
   const conf = PT.conflictsFor(S, d.id, o.date, o.start, o.end, o.cover && o.cover.id);
   if (conf.length && !(await confirmBox(`${esc(full(emp(d.id)))} est déjà placé·e à cette heure (${conf.map(c => placeLabel(c.site, c.pole) + ' ' + c.start + '–' + c.end).join(', ')}). Continuer quand même ?`, 'Continuer', false))) return;
   const debt = ST.slotDebt, reason = ST.slotReason; ST.slotDebt = null; ST.slotReason = '';
-  Store.run((tx) => PT.setCover(tx, S, { empId: o.empId, site: o.site, pole: o.pole, date: o.date, start: o.start, end: o.end }, d.id, d.x === '1', debt != null ? { debtCleared: debt === '1', ...(reason ? { reason } : {}) } : undefined));
+  Store.run((tx, S2) => { slotAbsClear(tx, S2, o); PT.setCover(tx, S2, { empId: o.empId, site: o.site, pole: o.pole, date: o.date, start: o.start, end: o.end }, d.id, d.x === '1', debt != null ? { debtCleared: debt === '1', ...(reason ? { reason } : {}) } : undefined); });
   ST.slotEl.remove(); toast('Enregistré'); render();
 };
 ACT.slotUncover = () => {
@@ -2150,7 +2171,7 @@ const AB_MOTIFS = [['cp', 'Congés payés'], ['injust', 'Absence non justifiée'
 function abScope(a) { return a.site || a.pole ? [a.site, a.pole ? poleLabel(a.pole) : ''].filter(Boolean).join(' · ') : 'Tous ses postes'; }
 function abCard(a, i) {
   const open = !!a._open, mot = (AB_MOTIFS.find(m => m[0] === a.type) || [0, 'Motif à choisir'])[1], rd = d => d ? rhD(d) : '—', adj = absAdj(a);
-  const head = `<div class="abc-h"><span class="chip${a.rhId ? ' ok' : ''}">${a.rhId ? 'RH' + (a.rhType && !/^cong/i.test(a.rhType) ? ' · ' + esc(a.rhType) : '') : 'Manuel'}</span>${adj ? '<span class="chip warn">Ajusté</span>' : ''}<b>${esc(mot)}</b><span>du ${rd(a.from)} au ${rd(a.to)}</span><span class="muted small">${esc(abScope(a))}</span><span class="grow"></span>
+  const head = `<div class="abc-h"><span class="chip${a.rhId ? ' ok' : ''}">${a.rhId ? 'RH' + (a.rhType && !/^cong/i.test(a.rhType) ? ' · ' + esc(a.rhType) : '') : 'Manuel'}</span>${adj ? '<span class="chip warn">Ajusté</span>' : ''}<b>${esc(mot)}</b><span>du ${rd(a.from)} au ${rd(a.to)}</span><span class="muted small">${esc(abScope(a))}</span>${a.start ? `<span class="chip">créneau ${a.start}–${a.end}</span>` : ''}${a.reason ? `<span class="muted small">« ${esc(a.reason)} »</span>` : ''}<span class="grow"></span>
     <button class="btn sm" data-a="abAdj" data-i="${i}">${open ? 'Fermer' : 'Ajuster'}</button><button class="btn sm bad" data-a="empRmAb" data-i="${i}" title="Supprimer cette absence de PT (pas de RH)">Supprimer</button></div>`;
   const form = open ? `<div class="abc-f"><label class="abl"><span>Du</span><input type="date" class="ab-f" value="${a.from || ''}"></label><label class="abl"><span>Au (inclus)</span><input type="date" class="ab-t" value="${a.to || ''}"></label>
     <label class="abl" style="grid-column:1/-1"><span>Postes concernés</span><select class="ab-s"><option value="">Tous ses postes</option>${PT.SITES.flatMap(si => PT.POLES.map(po => [`${si}|${po}`, placeLabel(si, po)])).map(([v, l]) => `<option value="${v}"${v === `${a.site}|${a.pole}` ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
@@ -2302,7 +2323,7 @@ ACT.empSave = () => {
     (D._dropCovers || []).forEach(cid => PT.clearCover(tx, S, cid));
     const keepA = new Set(D.absences.filter(a => a.id).map(a => a.id));
     Object.values(S.absences).filter(a => a.empId === id && !keepA.has(a.id)).forEach(a => tx.del('absences', a.id));
-    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null, ...(a.type && a.type !== 'cp' ? { type: a.type } : {}), ...(a.rhId ? { rhType: a.rhType || '', rhSnap: a.rhSnap || absSnap(a) } : {}) }));
+    D.absences.filter(a => a.from && a.to).forEach(a => tx.put('absences', a.id || PT.uid('a'), { empId: id, from: a.from, to: a.to < a.from ? a.from : a.to, site: a.site || null, pole: a.pole || null, rhId: a.rhId || null, ...(a.start ? { start: a.start, end: a.end } : {}), ...(a.reason ? { reason: a.reason } : {}), ...(a.type && a.type !== 'cp' ? { type: a.type } : {}), ...(a.rhId ? { rhType: a.rhType || '', rhSnap: a.rhSnap || absSnap(a) } : {}) }));
     if (old) nW = PT.weekendRefillContract(S, tx, id, old.contractFrom || null, old.contractTo || null, D.contractFrom || null, D.contractTo || null);
     if (nW) { op.undo = `Fiche de ${D.prenom} ${D.nom} : contrat prolongé, ${nW} week-end(s) ajouté(s) selon la rotation`; tx.log(`Contrat prolongé : ${nW} week-end(s) ajouté(s) pour ${D.prenom} ${D.nom}`); }
     tx.log(`${D.id ? 'Fiche modifiée' : 'Fiche créée'} : ${D.nom} ${D.prenom}`);
@@ -2873,7 +2894,7 @@ ACT.rcDetail = d => {
   ST.rcEl = openModal({ title: esc(full(e)), cls: 'lg', body: `
     <div class="row wrap" style="margin-bottom:12px"><span class="chip">Seuil : ${PT.fmtH(PT.thresholdMins(S, e))}/sem. · ${PT.fmtH(PT.monthMins(S, e))}/mois</span><span class="chip ${wr.some(w => w.taken) ? 'warn' : ''}">Total heures supp : ${PT.fmtH(wr.reduce((t, w) => t + (w.taken || 0), 0))}</span><span class="chip ${wr.some(w => w.dues) ? 'bad' : ''}">Total heures dues : ${PT.fmtH(wr.reduce((t, w) => t + (w.dues || 0), 0))}</span><span class="chip">Récup posée : ${PT.fmtH(rb.used)}</span></div>
     <table class="tbl"><thead><tr><th>Semaine du</th><th class="num">Heures réelles</th><th class="num">Heures supp à la semaine</th><th class="num">Heures dues</th><th class="num">Total</th></tr></thead><tbody>
-    ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num ${w.dues ? 'neg' : ''}"${w.dues ? ` style="cursor:help" title="${esc(PT.duesItems(S, e.id, w.week, PT.addDays(w.week, 6)).map(x => `${fmtDate(x.date)} ${x.start}–${x.end} (${PT.fmtH(x.mins)}) — remplacé·e par ${PT.nameOf(S, x.coverId)}${x.reason ? ' — ' + x.reason : ' — aucune raison saisie'}`).join('\n'))}"` : ''}>${PT.fmtH(w.dues || 0)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b>${w.leave ? ' <span class="muted small">(dont congés ' + PT.fmtH(w.leave) + ')</span>' : ''}</td></tr>`).join('')}</tbody></table>
+    ${wr.map(w => `<tr><td>${fmtDate(w.week)}</td><td class="num">${PT.fmtH(w.own)}</td><td class="num">${PT.fmtH(w.taken)}</td><td class="num ${w.dues ? 'neg' : ''}"${w.dues ? ` style="cursor:help" title="${esc(PT.duesItems(S, e.id, w.week, PT.addDays(w.week, 6)).map(x => `${fmtDate(x.date)} ${x.start}–${x.end} (${PT.fmtH(x.mins)}) — ${x.coverId ? 'remplacé·e par ' + PT.nameOf(S, x.coverId) : 'sans remplaçant'}${x.reason ? ' — ' + x.reason : ' — aucune raison saisie'}`).join('\n'))}"` : ''}>${PT.fmtH(w.dues || 0)}</td><td class="num"><b>${PT.fmtH(w.worked)}</b>${w.leave ? ' <span class="muted small">(dont congés ' + PT.fmtH(w.leave) + ')</span>' : ''}</td></tr>`).join('')}</tbody></table>
     <h4 style="margin:16px 0 8px">Récupérations</h4>
     ${rec.map(r => `<div class="pick" style="cursor:default"><div class="grow"><b>${fmtDate(r.date)}</b> · ${PT.fmtH(r.mins)} <span class="muted small">${esc(r.note || '')}</span></div><button class="x" data-a="rcDelRecup" data-id="${r.id}">✕</button></div>`).join('') || '<div class="muted small" style="margin-bottom:8px">Aucune récupération posée sur la période.</div>'}
     <div class="row wrap" style="margin-top:8px"><input type="date" id="rcr_d" style="width:150px" value="${R.to}"><input type="number" id="rcr_h" style="width:100px" step="0.25" min="0.25" placeholder="Heures"><input id="rcr_n" placeholder="Note (optionnel)" style="flex:1;min-width:120px"><button class="btn" data-a="rcAddRecup">Poser</button></div>
