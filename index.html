@@ -457,14 +457,6 @@ input[type=date]::-webkit-datetime-edit{display:flex;justify-content:center;alig
 @media(max-width:760px){.rcnl{min-width:9.5em;font-size:14px}}
 
 .rchead{margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
-.ntb{font-style:normal;display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin-left:4px;border-radius:9px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:800;vertical-align:1px}
-.nth{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);margin:16px 2px 8px;font-weight:700}
-.ntc{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px 11px 16px;margin-bottom:8px;overflow:hidden}
-.ntc::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
-.ntc.todo{border-color:color-mix(in srgb,var(--c) 45%,var(--line));background:linear-gradient(100deg,color-mix(in srgb,var(--c) 10%,var(--surface)),var(--surface) 65%)}
-.ntc.done{opacity:.55} .ntc.done::before{background:var(--line2)}
-.ntit{display:flex;gap:9px;align-items:flex-start;margin-top:6px}
-.ntit>i{font-style:normal;flex:0 0 22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
 .rchead .seg{display:flex;width:100%}.rchead .seg button{flex:1;padding-left:6px;padding-right:6px}
 .rcbar{display:flex;align-items:center;gap:8px}.rcbar input[type=date]{flex:1;min-width:0;width:auto!important}
 .rcnav.grow{flex:1;min-width:0}.rcnav .rcnl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -696,7 +688,7 @@ function occurrences(S, empId, date) {
     if (ex && ex.type === 'delete') return;
     const start = ex && ex.type === 'move' ? ex.newStart : sh.start;
     const end = ex && ex.type === 'move' ? ex.newEnd : sh.end;
-    out.push({ kind: 'shift', empId, site: sh.site, pole: sh.pole, date, start, end, origStart: sh.start, origEnd: sh.end, shiftId: sh.id });
+    out.push({ kind: 'shift', empId, site: sh.site, pole: sh.pole, poste: (sh.poste || '').trim() || null, date, start, end, origStart: sh.start, origEnd: sh.end, shiftId: sh.id });
   });
   (ix.extrasByKey[empId + '|' + date] || []).forEach(x =>
     out.push({ kind: 'extra', empId, site: x.site, pole: x.pole, date, start: x.start, end: x.end, extraId: x.id, tag: x.tag || null }));
@@ -745,6 +737,30 @@ function gaps(S, date, f = {}) {
   return out.sort((a, b) => (a.site + a.pole + a.start).localeCompare(b.site + b.pole + b.start));
 }
 
+// Minutes d'un remplacement « en commun » (cover.shared) : le·la remplaçant·e est déjà en poste sur une partie du créneau
+// (ses propres créneaux non remplacés) ; seules les heures en plus comptent. Sans l'option, c'est la durée entière.
+function coverOwnOverlap(S, coverId, date, start, end) {
+  const a = t2m(start), b = t2m(end, true), iv = occurrences(S, coverId, date).filter(o => !o.cover)
+    .map(o => [Math.max(a, t2m(o.start)), Math.min(b, t2m(o.end, true))]).filter(x => x[1] > x[0]).sort((x, y) => x[0] - y[0]);
+  let tot = 0, cur = null;
+  iv.forEach(x => { if (!cur || x[0] > cur[1]) { if (cur) tot += cur[1] - cur[0]; cur = x.slice(); } else cur[1] = Math.max(cur[1], x[1]); });
+  return tot + (cur ? cur[1] - cur[0] : 0);
+}
+const coverMins = (S, c) => { const m = dur(c.start, c.end); return c.shared ? Math.max(0, m - coverOwnOverlap(S, c.coverId, c.date, c.start, c.end)) : m; };
+// Poste d'un créneau (« cuisinier », « serveur »…) : celui du shift, sinon l'unique poste de la fiche sur ce site · pôle
+function slotPoste(S, o) {
+  if (o.poste) return o.poste.trim().toLowerCase();
+  const e = S.employees[o.empId], ps = [...new Set(((e && e.memberships) || []).filter(m => m.site === o.site && m.pole === o.pole).map(m => (m.poste || '').trim().toLowerCase()).filter(Boolean))];
+  return ps.length === 1 ? ps[0] : '';
+}
+// Postes distincts d'une personne (pour choisir ce qui est repris) : [{k:'cuisinier', label:'Cuisinier'}]
+function empPostes(S, empId) {
+  const e = S.employees[empId], m = new Map(), add = v => { const t = (v || '').trim(); if (t && !m.has(t.toLowerCase())) m.set(t.toLowerCase(), t); };
+  ((e && e.memberships) || []).forEach(x => add(x.poste));
+  (idx(S).shiftsByEmp[empId] || []).forEach(x => add(x.poste));
+  return [...m].map(([k, label]) => ({ k, label }));
+}
+
 /* ── 1.8 Engagements d'une personne (créneaux où elle travaille vraiment) ── */
 function commitments(S, empId, date) {
   const own = occurrences(S, empId, date).filter(o => !o.cover)
@@ -776,7 +792,7 @@ function hours(S, empId, from, to, f = {}) {
     if (c.date < from || c.date > to) return;
     if (!fMatch(f.site, c.site)) return;
     if (!fMatch(f.pole, c.pole)) return;
-    const m = dur(c.start, c.end);
+    const m = coverMins(S, c);
     taken += m;
     if (!c.exchangeId) sup += m;
   });
@@ -802,7 +818,7 @@ function hoursDetail(S, empId, from, to, f = {}) {
     if (!fMatch(f.site, c.site)) return;
     if (!fMatch(f.pole, c.pole)) return;
     const k = c.empId + (c.exchangeId ? '|x' : ''); (taken[k] ||= { id: c.empId, exchange: !!c.exchangeId, mins: 0, n: 0 });
-    taken[k].mins += dur(c.start, c.end); taken[k].n++;
+    taken[k].mins += coverMins(S, c); taken[k].n++;
   });
   const L = o => Object.values(o).sort((a, b) => b.mins - a.mins);
   return { own: L(own), covered: L(covered), dues: L(dues), taken: L(taken) };
@@ -936,7 +952,7 @@ function makeTx(S, onOp, onLog) {
 const nameOf = (S, id) => { const e = S.employees[id]; return e ? `${e.nom} ${e.prenom}` : '?'; };
 
 // Remplacement ou échange sur un créneau
-function setCover(tx, S, slot, coverId, isExchange) {
+function setCover(tx, S, slot, coverId, isExchange, flags) {
   const key = `${slot.empId}|${slot.site}|${slot.pole}|${slot.date}|${slot.start}|${slot.end}`;
   const old = idx(S).coverByOwner[key];
   if (old) clearCover(tx, S, old.id);
@@ -950,7 +966,7 @@ function setCover(tx, S, slot, coverId, isExchange) {
     if (inverse) tx.put('exchanges', inverse.id, { ...inverse, rendered: true, linkedId: exchangeId });
   }
   const c = tx.put('covers', uid('c'), { empId: slot.empId, coverId, site: slot.site, pole: slot.pole, date: slot.date,
-    start: slot.start, end: slot.end, exchangeId, debtCleared: false });
+    start: slot.start, end: slot.end, exchangeId, debtCleared: false, ...(flags || {}) });
   tx.log(`${isExchange ? 'Échange' : 'Remplacement'} : ${nameOf(S, coverId)} prend le créneau de ${nameOf(S, slot.empId)} le ${slot.date} (${slot.start}-${slot.end})`);
   return c;
 }
@@ -1033,7 +1049,7 @@ function replSlots(S, spec) {
   rangeDays(spec.from, spec.to).forEach(date => occurrences(S, spec.ownerId, date).forEach(o => {
     if (ab && ((ab.site && o.site !== ab.site) || (ab.pole && o.pole !== ab.pole))) return;
     if (o.cover) { already++; return; }
-    const gi = spec.groups.findIndex(g => g.coverId && g.coverId !== spec.ownerId && (!g.poles || !g.poles.length || g.poles.includes(o.pole)) && (REPL_DAYS[g.days || 'all'] || REPL_DAYS.all)(date));
+    const gi = spec.groups.findIndex(g => g.coverId && g.coverId !== spec.ownerId && (!g.poles || !g.poles.length || g.poles.includes(o.pole)) && (!g.postes || !g.postes.length || g.postes.includes(slotPoste(S, o))) && (REPL_DAYS[g.days || 'all'] || REPL_DAYS.all)(date));
     (gi >= 0 ? matched.push({ o, gi }) : rest.push(o));
   }));
   return { matched, rest, already };
@@ -1044,22 +1060,28 @@ function planReplacement(S, spec) {
   const tx = makeTx(sim, null, null), r = replSlots(S, spec), notes = [], by = {};
   r.matched.forEach(({ o, gi }) => {
     const cid = spec.groups[gi].coverId;
-    const conf = conflictsFor(sim, cid, o.date, o.start, o.end);
+    const g = spec.groups[gi], shared = !!g.shared;
+    // « en commun » : être déjà en poste au même endroit n'est pas un conflit, ces heures ne comptent simplement pas deux fois
+    const conf = conflictsFor(sim, cid, o.date, o.start, o.end).filter(c => !(shared && c.type === 'own' && c.site === o.site && c.pole === o.pole));
     if (conf.length) notes.push({ kind: 'conflict', date: o.date, cover: cid, slot: o, conflicts: conf });
     if (!inContract(sim, cid, o.date)) notes.push({ kind: 'contract', date: o.date, cover: cid, slot: o });
-    setCover(tx, sim, o, cid, false);
-    const b = (by[cid] ||= { coverId: cid, n: 0, mins: 0, poles: {} });
-    b.n++; b.mins += o.mins; b.poles[o.pole] = (b.poles[o.pole] || 0) + o.mins;
+    const m = shared ? Math.max(0, o.mins - coverOwnOverlap(sim, cid, o.date, o.start, o.end)) : o.mins;
+    setCover(tx, sim, o, cid, false, replFlags(spec, g));
+    const b = (by[cid] ||= { coverId: cid, n: 0, mins: 0, merged: 0, poles: {} });
+    b.n++; b.mins += m; b.merged += o.mins - m; b.poles[o.pole] = (b.poles[o.pole] || 0) + m;
   });
-  return { ...r, notes, by: Object.values(by), restMins: r.rest.reduce((s, o) => s + o.mins, 0), nSlots: r.matched.length, mins: r.matched.reduce((s, x) => s + x.o.mins, 0) };
+  return { ...r, notes, by: Object.values(by), restMins: r.rest.reduce((s, o) => s + o.mins, 0), nSlots: r.matched.length, mins: Object.values(by).reduce((s, b) => s + b.mins, 0) };
 }
+// Drapeaux posés sur chaque remplacement : « swap » = la personne remplacée travaille ailleurs au même moment (heures neutres : ni dues ni créditées) ;
+// « shared » = le·la remplaçant·e est déjà en poste sur une partie du créneau (seules les heures en plus comptent)
+const replFlags = (spec, g) => ({ ...(spec.absType === 'swap' ? { debtCleared: true } : {}), ...(g && g.shared ? { shared: true } : {}) });
 function applyReplacement(tx, S, spec) {
   const r = replSlots(S, spec); let n = 0;
   const ex = spec.absId && S.absences[spec.absId];
-  if (ex) { if (spec.absType && spec.absType !== (ex.type || 'cp')) tx.put('absences', spec.absId, { ...ex, type: spec.absType }); }
-  else if (spec.absType) tx.put('absences', uid('a'), { empId: spec.ownerId, from: spec.from, to: spec.to, site: null, pole: null, type: spec.absType });
-  r.matched.forEach(({ o, gi }) => { setCover(tx, S, o, spec.groups[gi].coverId, false); n++; });
-  tx.log(`Remplacement de ${nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} : ${n} créneau(x) repris${ex ? ' · absence existante utilisée' : spec.absType ? ' · absence enregistrée' : ''}`);
+  if (ex) { if (spec.absType && spec.absType !== 'swap' && spec.absType !== (ex.type || 'cp')) tx.put('absences', spec.absId, { ...ex, type: spec.absType }); }
+  else if (spec.absType && spec.absType !== 'swap') tx.put('absences', uid('a'), { empId: spec.ownerId, from: spec.from, to: spec.to, site: null, pole: null, type: spec.absType });
+  r.matched.forEach(({ o, gi }) => { setCover(tx, S, o, spec.groups[gi].coverId, false, replFlags(spec, spec.groups[gi])); n++; });
+  tx.log(`Remplacement de ${nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} : ${n} créneau(x) repris${ex ? ' · absence existante utilisée' : spec.absType === 'swap' ? ' · sans absence (heures neutres)' : spec.absType ? ' · absence enregistrée' : ''}`);
   return { n, rest: r.rest.length };
 }
 // Heures supplémentaires de remplacement à déclarer : toutes les heures reprises à quelqu'un d'autre (hors échanges),
@@ -1068,10 +1090,10 @@ function replacementReport(S, from, to) {
   const by = {};
   Object.values(S.covers).forEach(c => {
     if (c.exchangeId || c.coverId === c.empId || c.date < from || c.date > to || !S.employees[c.coverId]) return;
-    const a = absenceOn(S, c.empId, c.date, c.site, c.pole), m = dur(c.start, c.end);
+    const a = absenceOn(S, c.empId, c.date, c.site, c.pole), m = coverMins(S, c), full = dur(c.start, c.end);
     const e = (by[c.coverId] ||= { empId: c.coverId, mins: 0, rows: [], owners: {} });
     e.mins += m; e.owners[c.empId] = (e.owners[c.empId] || 0) + m;
-    e.rows.push({ id: c.id, date: c.date, start: c.start, end: c.end, mins: m, site: c.site, pole: c.pole, ownerId: c.empId, absType: a ? absKind(a) : null });
+    e.rows.push({ id: c.id, date: c.date, start: c.start, end: c.end, mins: m, full, site: c.site, pole: c.pole, ownerId: c.empId, absType: a ? absKind(a) : null });
   });
   Object.values(by).forEach(e => e.rows.sort((x, y) => x.date.localeCompare(y.date) || x.start.localeCompare(y.start)));
   return Object.values(by).sort((a, b) => nameOf(S, a.empId).localeCompare(nameOf(S, b.empId)));
@@ -1227,7 +1249,7 @@ function oldWindow(e) {
 }
 
 return { pad, dstr, pdate, addDays, dow, mondayOf, today, t2m, dur, fmtH, fmtHs, rangeDays, weeksIn, overlap, norm, uid,
-  hoursDetail, absKind, calcWeekly, calcMonthView, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
+  hoursDetail, absKind, calcWeekly, calcMonthView, coverMins, slotPoste, empPostes, injustList, weekMinsOf, replSlots, planReplacement, applyReplacement, replacementReport, weekendFill, weekendRefill, weekendRefillContract, weekendPending, weekendTopUp, wkHorizon, WK_HORIZON_DAYS, SITES, POLES, BASE_POLES, syncPoles, POLE_LABELS, DAYS, DAYS3, MONTHS, PALETTE, COLLECTIONS, CYCLE_OPTIONS, cycleToValue, valueToCycle,
   fMatch, emptyState, idx, matchesCycle, inContract, absenceOn, occurrences, dayBlocks, gaps, tplMin, commitments, conflictsFor, hours, weekHours, thresholdMins,
   contractMins, monthMins, monthsOf, monthlyReport, calcPeriod, leaveMins, weeklyReport, recupBalance, candidatesFor, makeTx, nameOf, setCover, clearCover, deleteOccurrence, editOccurrence,
   simulate, suggestRecup, planSingleReplacement, migrateFromV1 };
@@ -1375,7 +1397,7 @@ const Store = (() => {
     try { auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(go, go); } catch (e) { go(); }
   }
   function signIn(email, pw) { return auth.signInWithEmailAndPassword(email, pw); }
-  function signOut() { stopListen(); if (ntR) { ntR.off(); ntR = null; } mode = 'local'; return auth.signOut(); }
+  function signOut() { stopListen(); mode = 'local'; return auth.signOut(); }
   let ref = null;
   function stopListen() { if (ref) { ref.off(); ref = null; } }
   // Connexion terminée : détecte s'il faut migrer, puis écoute en direct
@@ -1413,23 +1435,12 @@ const Store = (() => {
     try { return JSON.parse(lsGet(LS_HIST) || '[]').reverse(); } catch (e) { return []; }
   }
   async function loadOldRaw() { return db ? (await db.ref('pt_data').once('value')).val() : null; }
-  // Basalte NT (notes prises sur téléphone) : lecture en direct de nt/notes, écriture limitée au statut « traité » et aux marques « appliqué »
-  let ntR = null, ntN = '';
-  function ntWatch(cb) {
-    if (ntR) { ntR.off(); ntR = null; }
-    if (!db || mode !== 'online') return false;
-    try { const u = auth.currentUser; if (u) db.ref('nt/users/' + u.uid + '/name').once('value').then(s => { ntN = s.val() || ''; }, () => {}); } catch (e) {}
-    ntR = db.ref('nt/notes');
-    ntR.on('value', s => cb(s.val() || {}), e => { console.error(e); cb(null, e); });
-    return true;
-  }
-  function ntUpdate(up) { if (!db || mode !== 'online') return Promise.reject(new Error('hors ligne')); return db.ref('nt').update(up); }
 
   return {
     get S() { return S; }, get user() { return user; }, get mode() { return mode; }, get last() { return last; },
     sub: f => subs.push(f), onWarn: f => { warnFn = f; },
     readRH, run, undoInfo, undoLast, dropUndo, setSettings, exportJSON, importJSON, replaceAll, loadLocal, hasFirebase, initFirebase, onAuth, signIn, signOut, goOnline,
-    commitMigration, history, loadOldRaw, ntWatch, ntUpdate, ntName: () => ntN, setLocalMode() { mode = 'local'; user = 'local'; }
+    commitMigration, history, loadOldRaw, setLocalMode() { mode = 'local'; user = 'local'; }
   };
 })();
 
@@ -2702,22 +2713,22 @@ const rcCls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 function rcLabel() {
   const R = ST.rc, a = PT.pdate(R.from), b = PT.pdate(R.to), dm = x => x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   if (R.preset === 'week') return `${dm(a)} – ${dm(b)} ${b.getFullYear()}`;
-  if (R.preset === 'month' || R.preset === 'repl' || R.preset === 'notes') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
+  if (R.preset === 'month' || R.preset === 'repl') return `${PT.MONTHS[a.getMonth()]} ${a.getFullYear()}`;
   return `${a.getFullYear()}`;
 }
 function rcHead() {
-  const nTodo = ntTodo(), R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso'], ['repl', 'Remplac.'], ['notes', `Notes${nTodo ? `<i class="ntb">${nTodo}</i>` : ''}`]], pc = R.preset === 'repl' || R.preset === 'notes' ? 'month' : R.preset;
+  const R = ST.rc, presets = [['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Perso'], ['repl', 'Remplac.']], pc = R.preset === 'repl' ? 'month' : R.preset;
   const pick = R.preset === 'custom'
     ? `<input type="date" style="width:150px" value="${R.from}" data-a="rcDate" data-k="from"><span class="muted">→</span><input type="date" style="width:150px" value="${R.to}" data-a="rcDate" data-k="to">`
     : `<div class="datenav rcn ${pc}"><button class="btn icon" data-a="rcNav" data-n="-1" aria-label="Précédent">‹</button><div class="navlabel">${rcLabel()}</div><button class="btn icon" data-a="rcNav" data-n="1" aria-label="Suivant">›</button></div>
       <button class="btn icon today" data-a="rcNav" data-n="0" title="${pc === 'week' ? 'Cette semaine' : pc === 'month' ? 'Ce mois' : 'Cette année'}" aria-label="Revenir à aujourd'hui">${ICON_TODAY}</button>`;
   return `<div class="rchead"><div class="seg">${presets.map(([k, l]) => `<button class="${R.preset === k ? 'on' : ''}" data-a="rcPreset" data-p="${k}">${l}</button>`).join('')}</div>
-      <div class="rcbar">${pick}${R.preset === 'notes' ? '' : `<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button>${R.preset === 'repl' ? '<button class="btn sm" data-a="replPdf">PDF</button>' : '<button class="btn sm" data-a="openPrint" data-t="recap">PDF</button>'}`}</div></div>`;
+      <div class="rcbar">${pick}<button class="btn sm" data-a="rcCsv" title="Exporter en CSV">CSV</button>${R.preset === 'repl' ? '<button class="btn sm" data-a="replPdf">PDF</button>' : '<button class="btn sm" data-a="openPrint" data-t="recap">PDF</button>'}</div></div>`;
 }
 ACT.rcNav = d => {
   const R = ST.rc, n = +d.n, a = PT.pdate(n === 0 ? PT.today() : R.from);
   if (R.preset === 'week') { R.from = n === 0 ? PT.mondayOf(PT.today()) : PT.addDays(R.from, 7 * n); R.to = PT.addDays(R.from, 6); }
-  else if (R.preset === 'month' || R.preset === 'repl' || R.preset === 'notes') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
+  else if (R.preset === 'month' || R.preset === 'repl') { R.from = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n, 1)); R.to = PT.dstr(new Date(a.getFullYear(), a.getMonth() + n + 1, 0)); }
   else if (R.preset === 'year') { R.from = `${a.getFullYear() + n}-01-01`; R.to = `${a.getFullYear() + n}-12-31`; }
   render();
 };
@@ -2731,7 +2742,6 @@ function recapHtml() {
   const R = ST.rc;
   if (R.preset === 'year') return yearHtml();
   if (R.preset === 'repl') return replHtml();
-  if (R.preset === 'notes') return ntHtml();
   const rows = rcRows(), tot = rcSum(rows);
   if (rcNew()) {
     const wk = R.preset === 'week', mo = R.preset === 'month', ctr = (c) => wk ? `${PT.fmtH(c.contrat)}<span class="muted small"> /sem.</span>` : mo ? `${PT.fmtH(c.contrat)}<span class="muted small"> /mois</span>` : PT.fmtH(c.contrat);
@@ -2787,7 +2797,7 @@ ACT.rcEmp = (d, t) => { ST.rc.empId = t.value; render(); };
 ACT.rcPreset = d => {
   const R = ST.rc, x = PT.pdate(R.from || V.date || PT.today()), p = d.p; R.preset = p;
   if (p === 'week') { R.from = PT.mondayOf(PT.dstr(x)); R.to = PT.addDays(R.from, 6); }
-  if (p === 'month' || p === 'repl' || p === 'notes') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
+  if (p === 'month' || p === 'repl') { R.from = PT.dstr(new Date(x.getFullYear(), x.getMonth(), 1)); R.to = PT.dstr(new Date(x.getFullYear(), x.getMonth() + 1, 0)); }
   if (p === 'year') { R.from = `${x.getFullYear()}-01-01`; R.to = `${x.getFullYear()}-12-31`; }
   render();
 };
@@ -3221,15 +3231,15 @@ function rcTip(kind, id) {
 })();
 
 /* ═══ Remplacement : une absence, plusieurs remplaçants selon les pôles et les jours ═══ */
-const ABS_MOTIFS = [['cp', 'Congés payés (comptés comme des heures faites)'], ['injust', 'Absence non justifiée (heures dues à l\'entreprise)'], ['autre', 'Autre : maladie… (neutre : ni heures dues ni heures en plus)'], ['none', 'Ne pas enregistrer d\'absence']];
-const absLabel = k => ({ cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre absence' })[k] || '';
-const replNew = () => ({ ownerId: '', from: '', to: '', motif: 'cp', abs: '', groups: [{ coverId: '', poles: [], days: 'all' }], res: null });
+const ABS_MOTIFS = [['cp', 'Congés payés (comptés comme des heures faites)'], ['injust', 'Absence non justifiée (heures dues à l\'entreprise)'], ['autre', 'Autre : maladie… (neutre : ni heures dues ni heures en plus)'], ['none', 'Ne pas enregistrer d\'absence (ses créneaux repris lui sont comptés en heures dues)'], ['swap', 'Pas d\'absence : il·elle travaille ailleurs au même moment (heures neutres, ni dues ni créditées)']];
+const absLabel = k => ({ cp: 'Congés payés', injust: 'Absence non justifiée', autre: 'Autre absence', swap: 'Pas d\'absence · heures neutres' })[k] || '';
+const replNew = () => ({ ownerId: '', from: '', to: '', motif: 'cp', abs: '', groups: [{ coverId: '', poles: [], postes: [], days: 'all', shared: false }], res: null });
 ST.repl = replNew();
 ACT.openRepl = () => { V.menu = false; render(); ST.repl = replNew(); ST.replEl = openModal({ title: 'Remplacement', cls: 'xl', body: '' }); replRender(); };
 function replSync() {
   const el = ST.replEl, Q = ST.repl; if (!el || !$('.repl-form', el)) return;
   Q.ownerId = $('#rp_o', el).value; Q.from = $('#rp_f', el).value; Q.to = $('#rp_t', el).value; Q.motif = $('#rp_m', el).value;
-  $$('[data-rg]', el).forEach(r => { const g = Q.groups[+r.dataset.rg]; g.coverId = $('.c', r).value; g.days = $('.d', r).value; g.poles = $$('.pl:checked', r).map(x => x.value); });
+  $$('[data-rg]', el).forEach(r => { const g = Q.groups[+r.dataset.rg]; g.coverId = $('.c', r).value; g.days = $('.d', r).value; g.poles = $$('.pl:checked', r).map(x => x.value); g.postes = $$('.po:checked', r).map(x => x.value); g.shared = !!($('.sh', r) || {}).checked; });
 }
 // Absences déjà enregistrées dans la fiche (dont congés RH) : en cours, à venir, ou terminées depuis moins de 60 jours
 const replAbsList = id => Object.entries(S_().absences || {}).map(([k, a]) => ({ ...a, _id: k })).filter(a => a.empId === id && a.from && a.to && a.to >= PT.addDays(PT.today(), -60)).sort((x, y) => x.from.localeCompare(y.from));
@@ -3255,17 +3265,19 @@ function replRender() {
       <div><label class="f">Remplacé·e par</label><select class="c">${pick(g.coverId)}</select></div>
       <div><label class="f">Pôles repris <span class="muted">(aucun coché = tous les pôles${mine.length ? ' · ' + esc(own.prenom) + ' travaille en ' + mine.map(poleLabel).join(', ') : ''})</span></label>
         <div class="row wrap" style="gap:6px 14px">${PT.POLES.map(p => `<label class="sc-ck"><input type="checkbox" class="pl" value="${p}"${g.poles.includes(p) ? ' checked' : ''}><span>${esc(poleLabel(p))}</span></label>`).join('')}</div></div>
-      <div><label class="f">Jours repris</label><select class="d">${optList([['all', 'Tous les jours'], ['we', 'Week-ends seulement (samedi, dimanche)'], ['wd', 'Semaine seulement (lundi → vendredi)']], g.days)}</select></div></div>`).join('')}
+      ${(() => { const P = own ? PT.empPostes(S_(), own.id) : []; return P.length > 1 ? `<div><label class="f">Postes repris <span class="muted">(aucun coché = tous · ${esc(own.prenom)} fait : ${P.map(x => esc(x.label)).join(', ')})</span></label><div class="row wrap" style="gap:6px 14px">${P.map(x => `<label class="sc-ck"><input type="checkbox" class="po" value="${esc(x.k)}"${(g.postes || []).includes(x.k) ? ' checked' : ''}><span>${esc(x.label)}</span></label>`).join('')}</div></div>` : ''; })()}
+      <div><label class="f">Jours repris</label><select class="d">${optList([['all', 'Tous les jours'], ['we', 'Week-ends seulement (samedi, dimanche)'], ['wd', 'Semaine seulement (lundi → vendredi)']], g.days)}</select></div>
+      <label class="sc-ck" style="margin-top:2px"><input type="checkbox" class="sh"${g.shared ? ' checked' : ''}><span>Déjà en poste sur certains de ces créneaux : ne compter que les heures en plus <span class="muted">(sinon les heures seraient comptées deux fois)</span></span></label></div>`).join('')}
     <button class="btn" data-a="replAddG">+ Ajouter un·e remplaçant·e</button>`;
   setModal(el, { body: `<div class="repl-form">${form}</div><div id="replres">${Q.res ? replResultHtml() : ''}</div>`,
     foot: `<button class="btn" data-a="closeModal">Fermer</button>${Q.res && Q.res.plan.nSlots ? '<button class="btn" data-a="replApply">Enregistrer le remplacement</button>' : ''}<button class="btn pri" data-a="replRun">Calculer</button>` });
 }
-ACT.replRe = () => { const Q = ST.repl, was = Q.ownerId; replSync(); if (Q.ownerId !== was) replPickAbs(Q); Q.res = null; replRender(); };
+ACT.replRe = () => { const Q = ST.repl, was = Q.ownerId; replSync(); if (Q.ownerId !== was) { replPickAbs(Q); Q.groups.forEach(g => { g.postes = []; }); } Q.res = null; replRender(); };
 ACT.replAbs = () => { const Q = ST.repl; replSync(); const v = $('#rp_a', ST.replEl).value; Q.abs = v; const a = v && (S_().absences || {})[v]; if (a) { Q.from = a.from; Q.to = a.to; Q.motif = a.type || 'cp'; } else if (Q.motif === 'none') Q.motif = 'cp'; Q.res = null; replRender(); };
 ACT.replDt = () => { const Q = ST.repl; replSync(); const a = Q.abs && (S_().absences || {})[Q.abs]; if (a && (a.from !== Q.from || a.to !== Q.to)) { Q.abs = ''; if (Q.motif === 'none') Q.motif = 'cp'; } Q.res = null; replRender(); };
-ACT.replAddG = () => { replSync(); ST.repl.groups.push({ coverId: '', poles: [], days: 'all' }); ST.repl.res = null; replRender(); };
+ACT.replAddG = () => { replSync(); ST.repl.groups.push({ coverId: '', poles: [], postes: [], days: 'all', shared: false }); ST.repl.res = null; replRender(); };
 ACT.replRmG = d => { replSync(); ST.repl.groups.splice(+d.i, 1); ST.repl.res = null; replRender(); };
-const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q.from, to: Q.to, groups: Q.groups.filter(g => g.coverId).map(g => ({ coverId: g.coverId, poles: g.poles.slice(), days: g.days })), absType: Q.motif === 'none' ? null : Q.motif, absId: Q.abs || null }; };
+const replSpec = () => { const Q = ST.repl; return { ownerId: Q.ownerId, from: Q.from, to: Q.to, groups: Q.groups.filter(g => g.coverId).map(g => ({ coverId: g.coverId, poles: g.poles.slice(), postes: (g.postes || []).slice(), days: g.days, shared: !!g.shared })), absType: Q.motif === 'none' ? null : Q.motif, absId: Q.abs || null }; };
 ACT.replRun = () => {
   replSync(); const Q = ST.repl, sp = replSpec();
   if (!sp.ownerId) return toast('Choisis la personne absente');
@@ -3279,22 +3291,22 @@ function replResultHtml() {
   const { spec, plan: p } = ST.repl.res, S = S_(), own = emp(spec.ownerId);
   const nm = id => esc(full(emp(id))), conf = p.notes.filter(n => n.kind === 'conflict'), outc = p.notes.filter(n => n.kind === 'contract');
   const dts = a => [...new Set(a.map(n => n.date))].slice(0, 8).map(fmtDate).join(', ') + (new Set(a.map(n => n.date)).size > 8 ? ' et d\'autres' : '');
-  const tbl = p.by.length ? `<table class="tbl"><thead><tr><th>Remplaçant·e</th><th class="num">Créneaux</th><th class="num">Heures reprises</th></tr></thead><tbody>${p.by.map(b => `<tr><td><b>${nm(b.coverId)}</b><div class="tiny muted">${Object.entries(b.poles).map(([pl, m]) => esc(poleLabel(pl)) + ' ' + PT.fmtH(m)).join(' · ')}</div></td><td class="num">${b.n}</td><td class="num"><b>${PT.fmtH(b.mins)}</b></td></tr>`).join('')}
+  const tbl = p.by.length ? `<table class="tbl"><thead><tr><th>Remplaçant·e</th><th class="num">Créneaux</th><th class="num">Heures reprises</th></tr></thead><tbody>${p.by.map(b => `<tr><td><b>${nm(b.coverId)}</b><div class="tiny muted">${Object.entries(b.poles).map(([pl, m]) => esc(poleLabel(pl)) + ' ' + PT.fmtH(m)).join(' · ')}${b.merged ? ` · <b>${PT.fmtH(b.merged)}</b> déjà en poste, non comptées` : ''}</div></td><td class="num">${b.n}</td><td class="num"><b>${PT.fmtH(b.mins)}</b></td></tr>`).join('')}
     <tr><td><b>Total</b></td><td class="num">${p.nSlots}</td><td class="num"><b>${PT.fmtH(p.mins)}</b></td></tr></tbody></table>` : '<div class="muted small">Aucun créneau de cette personne ne correspond aux pôles / jours choisis sur cette période.</div>';
   return `<div class="sc" style="margin-top:14px"><div class="sc-h"><span class="sc-n">Résultat · ${nm(spec.ownerId)} du ${fmtDate(spec.from)} au ${fmtDate(spec.to)}</span></div>
     <div class="info-box" style="margin:0">Toutes les heures reprises sont des <b>heures supplémentaires à déclarer</b> pour le remplaçant (en plus de son planning habituel). Elles apparaîtront dans Récap → Remplac.</div>
     ${tbl}
-    ${p.rest.length ? `<div class="warn-box" style="margin:0">${p.rest.length} créneau(x) de ${esc(own.prenom)} (${PT.fmtH(p.restMins)}) ne sont repris par personne et resteront « à remplacer » : ${dts(p.rest.map(o => ({ date: o.date })))}.</div>` : ''}
+    ${p.rest.length ? (spec.absType === 'swap' ? `<div class="info-box" style="margin:0">${p.rest.length} autre(s) créneau(x) de ${esc(own.prenom)} (${PT.fmtH(p.restMins)}) ne sont pas concernés : il·elle les garde.</div>` : `<div class="warn-box" style="margin:0">${p.rest.length} créneau(x) de ${esc(own.prenom)} (${PT.fmtH(p.restMins)}) ne sont repris par personne et resteront « à remplacer » : ${dts(p.rest.map(o => ({ date: o.date }))).replace(/\.$/, '')}.</div>`) : ''}
     ${p.already ? `<div class="small muted">${p.already} créneau(x) étaient déjà remplacés : ils ne sont pas modifiés.</div>` : ''}
-    ${conf.length ? `<div class="warn-box" style="margin:0">⚠ ${conf.length} conflit(s) d'horaire : le·la remplaçant·e travaille déjà à ce moment-là (${[...new Set(conf.map(n => full(emp(n.cover))))].join(', ')}) : ${dts(conf)}.</div>` : ''}
-    ${outc.length ? `<div class="warn-box" style="margin:0">⚠ ${outc.length} créneau(x) confiés à quelqu'un <b>hors contrat</b> ce jour-là : ${dts(outc)}.</div>` : ''}
-    <div class="small muted">${spec.absId && S_().absences[spec.absId] ? `Absence de ${esc(own.prenom)} déjà enregistrée : <b>${absLabel(spec.absType || S_().absences[spec.absId].type || 'cp')}</b>${spec.absType && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ' (motif mis à jour)' : ''}${(() => { const a = S_().absences[spec.absId]; return a.site || a.pole ? `<br>Absence limitée à <b>${esc([a.site, a.pole ? poleLabel(a.pole) : ''].filter(Boolean).join(' · '))}</b> : ses autres postes ne sont pas concernés.` : ''; })()}` : spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
+    ${conf.length ? `<div class="warn-box" style="margin:0">⚠ ${conf.length} conflit(s) d'horaire : le·la remplaçant·e travaille déjà à ce moment-là (${[...new Set(conf.map(n => full(emp(n.cover))))].join(', ')}) : ${dts(conf).replace(/\.$/, '')}.</div>` : ''}
+    ${outc.length ? `<div class="warn-box" style="margin:0">⚠ ${outc.length} créneau(x) confiés à quelqu'un <b>hors contrat</b> ce jour-là : ${dts(outc).replace(/\.$/, '')}.</div>` : ''}
+    <div class="small muted">${spec.absId && S_().absences[spec.absId] ? `Absence de ${esc(own.prenom)} déjà enregistrée : <b>${absLabel(spec.absType || S_().absences[spec.absId].type || 'cp')}</b>${spec.absType && spec.absType !== 'swap' && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ' (motif mis à jour)' : ''}${(() => { const a = S_().absences[spec.absId]; return a.site || a.pole ? `<br>Absence limitée à <b>${esc([a.site, a.pole ? poleLabel(a.pole) : ''].filter(Boolean).join(' · '))}</b> : ses autres postes ne sont pas concernés.` : ''; })()}` : spec.absType === 'swap' ? `Aucune absence enregistrée pour ${esc(own.prenom)} : ses créneaux repris sont <b>neutres</b> (ni dus ni crédités), il·elle travaille ailleurs au même moment.` : spec.absType ? `Absence enregistrée pour ${esc(own.prenom)} : <b>${absLabel(spec.absType)}</b>.` : `Aucune absence ne sera enregistrée pour ${esc(own.prenom)}.`}</div></div>`;
 }
 ACT.replApply = async () => {
   const R = ST.repl.res; if (!R) return; const { spec, plan: p } = R, S = S_();
   const lines = p.by.map(b => `<li><b>${esc(full(emp(b.coverId)))}</b> : ${b.n} créneau(x), ${PT.fmtH(b.mins)} d'heures supplémentaires</li>`).join('');
   const msg = `Enregistrer ce remplacement dans le vrai planning ?<ul style="margin:8px 0 8px 18px">${lines}</ul>`
-    + `<p class="small">${spec.absId && S_().absences[spec.absId] ? `L'absence existante de <b>${esc(full(emp(spec.ownerId)))}</b> est conservée${spec.absType && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ` (motif changé en ${absLabel(spec.absType)})` : ''}.` : spec.absType ? `L'absence de <b>${esc(full(emp(spec.ownerId)))}</b> du ${fmtDate(spec.from)} au ${fmtDate(spec.to)} sera enregistrée (${absLabel(spec.absType)}).` : 'Aucune absence ne sera enregistrée.'} Les créneaux repris passent chez les remplaçants. ${p.rest.length ? `${p.rest.length} créneau(x) resteront « à remplacer ». ` : ''}${p.notes.length ? `<b>${p.notes.length} conflit(s) d'horaire</b> subsistent. ` : ''}Vous pourrez tout annuler avec « Annuler cette opération ».</p>`;
+    + `<p class="small">${spec.absId && S_().absences[spec.absId] ? `L'absence existante de <b>${esc(full(emp(spec.ownerId)))}</b> est conservée${spec.absType && spec.absType !== 'swap' && spec.absType !== (S_().absences[spec.absId].type || 'cp') ? ` (motif changé en ${absLabel(spec.absType)})` : ''}.` : spec.absType === 'swap' ? 'Aucune absence ne sera enregistrée : les créneaux repris sont neutres pour ' + esc(full(emp(spec.ownerId))) + ' (ni dus ni crédités).' : spec.absType ? `L'absence de <b>${esc(full(emp(spec.ownerId)))}</b> du ${fmtDate(spec.from)} au ${fmtDate(spec.to)} sera enregistrée (${absLabel(spec.absType)}).` : 'Aucune absence ne sera enregistrée.'} Les créneaux repris passent chez les remplaçants. ${p.rest.length ? (spec.absType === 'swap' ? '' : `${p.rest.length} créneau(x) resteront « à remplacer ». `) : ''}${p.notes.length ? `<b>${p.notes.length} conflit(s) d'horaire</b> subsistent. ` : ''}Vous pourrez tout annuler avec « Annuler cette opération ».</p>`;
   if (!(await confirmBox(msg, 'Enregistrer', false))) return;
   let r;
   Store.run((tx, SS) => { r = PT.applyReplacement(tx, SS, spec); }, { undo: `Remplacement de ${PT.nameOf(S, spec.ownerId)} du ${spec.from} au ${spec.to} (${p.nSlots} créneaux)` });
@@ -3311,7 +3323,7 @@ function replHtml() {
       <div class="row wrap" style="padding:12px 14px;gap:10px"><span class="dot" style="background:${p.color}"></span><b class="grow">${esc(full(p))}</b><span class="chip warn">${PT.fmtH(e.mins)} sup. à déclarer</span></div>
       <div class="small muted" style="padding:0 14px 8px">${Object.entries(e.owners).map(([id, m]) => `pour ${esc(full(emp(id) || { nom: '?', prenom: '' }))} : ${PT.fmtH(m)}`).join(' · ')}</div>
       <table class="tbl rctbl"><thead><tr><th>Jour</th><th>Horaires</th><th>Lieu</th><th>Remplace</th><th class="num">Durée</th></tr></thead><tbody>
-      ${e.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${r.start}–${r.end}</td><td>${esc(placeLabel(r.site, r.pole))}</td><td>${esc(short(emp(r.ownerId) || { nom: '?', prenom: '' }))}${r.absType ? ` <span class="muted small">(${absLabel(r.absType).toLowerCase()})</span>` : ''}</td><td class="num"><b>${PT.fmtH(r.mins)}</b></td></tr>`).join('')}
+      ${e.rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${r.start}–${r.end}</td><td>${esc(placeLabel(r.site, r.pole))}</td><td>${esc(short(emp(r.ownerId) || { nom: '?', prenom: '' }))}${r.absType ? ` <span class="muted small">(${absLabel(r.absType).toLowerCase()})</span>` : ''}</td><td class="num"><b>${PT.fmtH(r.mins)}</b>${r.full !== r.mins ? `<div class="tiny muted">sur ${PT.fmtH(r.full)} (déjà en poste)</div>` : ''}</td></tr>`).join('')}
       <tr><td colspan="4"><b>Total ${PT.MONTHS[PT.pdate(R.from).getMonth()].toLowerCase()}</b></td><td class="num"><b>${PT.fmtH(e.mins)}</b></td></tr></tbody></table></div>`; }).join('') || '<div class="empty">Aucun remplacement sur ce mois.</div>'}
     <div class="small muted" style="line-height:1.5"><p>Chaque heure reprise à quelqu'un d'autre est comptée comme <b>heure supplémentaire à déclarer</b>, quel que soit le mois et sans tenir compte de l'annualisation : ces heures s'ajoutent au planning habituel de la personne. Les échanges de shifts ne sont pas comptés ici.</p></div></div>`;
 }
@@ -3340,185 +3352,6 @@ ACT.replPdf = async () => {
     });
     doc.save(`basalte-pt_heures-sup-remplacements_${R.from.slice(0, 7)}.pdf`);
   } catch (e) { toast(e.message, 5000); }
-};
-
-/* ═══ Récap → Notes : demandes notées sur le téléphone avec Basalte NT (nt/notes) ═══
-   À traiter = en surbrillance (tous les mois) · Traitées = grisées, classées par mois de la date concernée.
-   « Proposer la modification » prépare le changement dans le planning ; rien n'est écrit sans validation. */
-ST.nt = { notes: null, err: null };
-const NT_T = {
-  echange: { l: 'Échange', i: '⇄', c: '#60a5fa' }, absence: { l: 'Absence / congé', i: '✈', c: '#c084fc' }, horaires: { l: 'Horaires', i: '◷', c: '#5dd9d3' },
-  sup: { l: 'Heures sup.', i: '+', c: '#4ade80' }, dues: { l: 'Heures dues', i: '−', c: '#ff7f7f' }, event: { l: 'Événement', i: '★', c: '#fbbf24' }, cas: { l: 'Cas particulier', i: '!', c: '#fb923c' }
-};
-const ntItems = n => Object.values(n.items || {}).filter(Boolean).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-const ntLines = n => Object.values(n.lines || {}).filter(Boolean).sort((a, b) => (a.order || 0) - (b.order || 0));
-const ntDate = n => n.kind === 'event' ? n.date || '' : (ntItems(n)[0] || {}).date || '';
-const ntTitle = n => n.kind === 'event' ? (n.title || 'Événement') : (n.empName || (NT_T[(ntItems(n)[0] || {}).type] || NT_T.cas).l);
-const ntTodo = () => Object.values(ST.nt.notes || {}).filter(n => n && n.status !== 'done').length;
-const ntH = h => { const m = Math.round((+h || 0) * 60); return `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`; };
-const ntD = d => d ? fmtDate(d) : '?';
-function ntStart() {
-  Store.ntWatch((v, err) => {
-    if (err) { ST.nt.err = err.message || 'accès refusé'; ST.nt.notes = null; }
-    else { ST.nt.err = null; ST.nt.notes = v || {}; Object.keys(ST.nt.notes).forEach(k => { if (ST.nt.notes[k]) ST.nt.notes[k].id = k; }); }
-    if (V.view === 'recap') render();
-  });
-}
-// Personne de PT correspondant à un nom/identifiant de RH noté dans NT
-function ntEmp(rhId, name) {
-  const all = Object.values(S_().employees);
-  if (rhId) { const e = all.find(x => x.rhId === rhId); if (e) return e; }
-  const n = PT.norm(name || ''); if (!n) return null;
-  const exact = all.filter(e => PT.norm(`${e.prenom} ${e.nom}`) === n || PT.norm(`${e.nom} ${e.prenom}`) === n);
-  if (exact.length === 1) return exact[0];
-  const ini = n.match(/^(.+) (\w)\.?$/);   // « Nicolas H. »
-  const byP = all.filter(e => e.active !== false && (PT.norm(e.prenom) === n || (ini && PT.norm(e.prenom) === ini[1] && PT.norm(e.nom).charAt(0) === ini[2])));
-  return byP.length === 1 ? byP[0] : null;
-}
-function ntItemText(it) {
-  switch (it.type) {
-    case 'echange': return `Échange avec <b>${esc(it.withName || '?')}</b> le ${ntD(it.date)}${it.backDate ? ` · rendu le ${ntD(it.backDate)}` : ''}`;
-    case 'absence': return it.to && it.to !== it.date ? `Absent du ${ntD(it.date)} au ${ntD(it.to)}` : `Absent le ${ntD(it.date)}`;
-    case 'horaires': return `<b>${esc(it.start || '?')} – ${esc(it.end || '?')}</b> le ${ntD(it.date)}`;
-    case 'sup': return `<b>+ ${ntH(it.hours)}</b> le ${ntD(it.date)} <span class="muted small">(à reporter au pointage)</span>`;
-    case 'dues': return `Doit <b>${ntH(it.hours)}</b> · ${ntD(it.date)} <span class="muted small">(à reporter au pointage)</span>`;
-    default: return ntD(it.date);
-  }
-}
-function ntAlert(n) {
-  if (n.status === 'done') return '<span class="chip ok">Traité</span>';
-  const d = ntDate(n); if (!d) return '';
-  const k = Math.round((PT.pdate(d) - PT.pdate(PT.today())) / 864e5);
-  return k < 0 ? '<span class="chip bad">Dépassé</span>' : k === 0 ? '<span class="chip bad">Aujourd’hui</span>' : k <= 3 ? `<span class="chip bad">J-${k}</span>` : k <= 7 ? `<span class="chip warn">J-${k}</span>` : '';
-}
-const NT_CAN = ['echange', 'absence', 'horaires'];
-const ntCanPropose = n => n.kind === 'event' ? ntLines(n).some(l => !l.applied) : ntItems(n).some(i => NT_CAN.includes(i.type) && !i.applied);
-function ntCard(n) {
-  const done = n.status === 'done', col = n.kind === 'event' ? NT_T.event.c : (NT_T[(ntItems(n)[0] || {}).type] || NT_T.cas).c;
-  const body = n.kind === 'event'
-    ? `<div class="ntit"><i style="--c:${NT_T.event.c}">${NT_T.event.i}</i><div>${ntD(n.date)}${n.site ? ' · ' + esc(n.site) : ''}${n.motif ? `<div class="muted small">${esc(n.motif)}</div>` : ''}
-        <div class="small" style="margin-top:3px">${ntLines(n).map(l => `${esc(l.name)} <b>${esc(l.start || '?')}–${esc(l.end || '?')}</b>${l.applied ? ' <span class="chip ok">au planning</span>' : ''}`).join(' · ')}</div></div></div>`
-    : ntItems(n).map(i => `<div class="ntit"><i style="--c:${(NT_T[i.type] || NT_T.cas).c}">${(NT_T[i.type] || NT_T.cas).i}</i><div>${ntItemText(i)}${i.applied ? ' <span class="chip ok">appliqué</span>' : ''}${i.motif ? `<div class="muted small">${esc(i.motif)}</div>` : ''}</div></div>`).join('');
-  return `<div class="ntc ${done ? 'done' : 'todo'}" style="--c:${col}">
-    <div class="row"><b class="grow">${esc(ntTitle(n))}</b>${ntAlert(n)}</div>${body}
-    <div class="row wrap" style="margin-top:8px"><span class="muted small grow">Notée par ${esc(n.authorName || '?')}${done && n.doneBy ? ` · traitée par ${esc(n.doneBy)}` : ''}</span>
-      ${!done && ntCanPropose(n) ? `<button class="btn sm" data-a="ntPropose" data-id="${esc(n.id)}">Proposer la modification</button>` : ''}
-      <button class="btn sm ${done ? '' : 'pri'}" data-a="ntDone" data-id="${esc(n.id)}">${done ? 'Remettre à traiter' : '✓ Traité'}</button></div></div>`;
-}
-function ntHtml() {
-  const R = ST.rc;
-  if (ST.nt.err) return `<div class="pad">${rcHead()}<div class="warn-box">Notes Basalte NT illisibles : ${esc(ST.nt.err)}. Vérifie les règles Firebase (chemin « nt »).</div></div>`;
-  if (!ST.nt.notes) return `<div class="pad">${rcHead()}<div class="empty">${Store.mode === 'online' ? 'Chargement des notes…' : 'Connecte-toi en ligne pour voir les notes de Basalte NT.'}</div></div>`;
-  const all = Object.values(ST.nt.notes).filter(Boolean), ym = R.from.slice(0, 7);
-  const todo = all.filter(n => n.status !== 'done').sort((a, b) => (ntDate(a) || '9').localeCompare(ntDate(b) || '9'));
-  const done = all.filter(n => n.status === 'done' && ntDate(n).slice(0, 7) === ym).sort((a, b) => ntDate(a).localeCompare(ntDate(b)));
-  const mName = `${PT.MONTHS[+ym.slice(5) - 1].toLowerCase()} ${ym.slice(0, 4)}`;
-  return `<div class="pad">${rcHead()}
-    <h3 class="nth">À traiter <span class="muted">· ${todo.length}</span></h3>
-    ${todo.map(ntCard).join('') || '<div class="empty" style="padding:18px">Rien à traiter.</div>'}
-    <h3 class="nth">Traitées en ${mName} <span class="muted">· ${done.length}</span></h3>
-    ${done.map(ntCard).join('') || `<div class="muted small" style="padding:4px 2px 14px">Aucune note traitée pour ${mName}. Change de mois avec ‹ ›.</div>`}
-    <p class="small muted" style="margin-top:8px;line-height:1.5">Les notes sont prises sur le téléphone avec <b>Basalte NT</b>. <b>Proposer la modification</b> prépare l’absence, l’échange ou les horaires dans le planning : tu vérifies avant d’appliquer, et l’opération peut être annulée. Les heures sup. et heures dues servent de rappel pour le pointage.</p></div>`;
-}
-function ntMark(id, done) {
-  const n = (ST.nt.notes || {})[id]; if (!n) return Promise.resolve();
-  const by = Store.ntName() || Store.user, g = 'g' + Date.now().toString(36);
-  return Store.ntUpdate({ [`notes/${id}/status`]: done ? 'done' : 'todo', [`notes/${id}/doneBy`]: done ? by : null, [`notes/${id}/doneAt`]: done ? Date.now() : null,
-    [`notes/${id}/log/${g}`]: { t: Date.now(), by: by + ' (PT)', txt: done ? 'Marqué comme traité' : 'Remis à traiter' } });
-}
-ACT.ntDone = d => { const n = (ST.nt.notes || {})[d.id]; if (n) ntMark(d.id, n.status !== 'done').then(() => toast(n.status !== 'done' ? 'Note traitée' : 'Remise à traiter')).catch(e => toast('Échec : ' + e.message, 5000)); };
-
-/* ── Proposer la modification ── */
-// Chaque proposition : { key, html, ok, opts: [{v,l}] (choix), apply(tx,S,choix), mark: chemin NT à marquer « appliqué » }
-function ntProposals(n) {
-  const S = S_(), out = [];
-  const occLbl = o => `${fmtDate(o.date)} ${o.start}–${o.end} · ${placeLabel(o.site, o.pole)}`;
-  const memb = e => (e.memberships || []).filter(m => m.site && m.pole);
-  if (n.kind === 'event') {
-    ntLines(n).filter(l => !l.applied).forEach(l => {
-      const e = ntEmp(l.empId, l.name), key = 'l' + l.id, mark = `notes/${n.id}/lines/${l.id}/applied`;
-      if (!e) return out.push({ key, ok: false, html: `<b>${esc(l.name)}</b> : fiche PT introuvable (lie-la à RH ou ajoute-la à la main).` });
-      if (!l.start || !l.end) return out.push({ key, ok: false, html: `<b>${esc(l.name)}</b> : heures de début et de fin manquantes.` });
-      const sites = n.site ? [n.site] : [...new Set(memb(e).map(m => m.site))].concat(PT.SITES).filter((v, i, a) => a.indexOf(v) === i);
-      const same = PT.occurrences(S, e.id, n.date).find(o => o.start === l.start && o.end === l.end);
-      if (same) return out.push({ key, ok: false, html: `<b>${esc(short(e))}</b> ${l.start}–${l.end} : déjà au planning (${esc(placeLabel(same.site, same.pole))}).`, markOnly: mark });
-      out.push({ key, ok: true, mark, html: `Ajouter <b>${esc(short(e))}</b> le ${fmtDate(n.date)} de <b>${l.start} à ${l.end}</b> · pôle ${esc(poleLabel('EVENEMENT'))}`,
-        opts: sites.map(s => ({ v: s, l: s })), apply: (tx, S2, site) => { tx.put('extras', PT.uid('t'), { empId: e.id, site, pole: 'EVENEMENT', date: n.date, start: l.start, end: l.end, tag: null });
-          tx.log(`Basalte NT · ${n.title || 'Événement'} : ${PT.nameOf(S2, e.id)} ${l.start}-${l.end} le ${n.date}`); } });
-    });
-    return out;
-  }
-  const e = ntEmp(n.empId, n.empName);
-  ntItems(n).filter(i => NT_CAN.includes(i.type) && !i.applied).forEach(it => {
-    const key = 'i' + it.id, mark = `notes/${n.id}/items/${it.id}/applied`;
-    if (!e) return out.push({ key, ok: false, html: `<b>${esc(n.empName || '?')}</b> : fiche PT introuvable (lie-la à RH ou ajoute-la à la main).` });
-    if (it.type === 'absence') {
-      const to = it.to && it.to >= it.date ? it.to : it.date;
-      const ex = Object.values(S.absences).find(a => a.empId === e.id && a.from <= to && a.to >= it.date);
-      if (ex) return out.push({ key, ok: false, markOnly: mark, html: `Absence de <b>${esc(short(e))}</b> : déjà enregistrée dans PT du ${fmtDate(ex.from)} au ${fmtDate(ex.to)}.` });
-      const guess = /cong|vacan|cp\b/i.test(it.motif || '') ? 'cp' : /injust|sans pr/i.test(it.motif || '') ? 'injust' : 'autre';
-      return out.push({ key, ok: true, mark, html: `Absence de <b>${esc(short(e))}</b> du ${fmtDate(it.date)} au ${fmtDate(to)}${it.motif ? ` · <span class="muted">${esc(it.motif)}</span>` : ''}`,
-        opts: ['cp', 'autre', 'injust'].map(v => ({ v, l: absLabel(v), on: v === guess })),
-        apply: (tx, S2, type) => { tx.put('absences', PT.uid('a'), { empId: e.id, from: it.date, to, site: null, pole: null, ...(type !== 'cp' ? { type } : {}) });
-          tx.log(`Basalte NT · absence : ${PT.nameOf(S2, e.id)} du ${it.date} au ${to} (${absLabel(type)})`); } });
-    }
-    if (it.type === 'horaires') {
-      const occ = PT.occurrences(S, e.id, it.date);
-      if (!it.start || !it.end) return out.push({ key, ok: false, html: `Horaires de <b>${esc(short(e))}</b> : début ou fin manquant dans la note.` });
-      if (occ.length) return out.push({ key, ok: true, mark, html: `Mettre <b>${esc(short(e))}</b> de <b>${it.start} à ${it.end}</b> le ${fmtDate(it.date)} (ce jour seulement)`,
-        opts: occ.map((o, i) => ({ v: String(i), l: 'Créneau actuel : ' + occLbl(o) })),
-        apply: (tx, S2, i) => PT.editOccurrence(tx, S2, PT.occurrences(S2, e.id, it.date)[+i], it.start, it.end, 'once') });
-      const ms = memb(e);
-      return out.push({ key, ok: true, mark, html: `Aucun créneau de <b>${esc(short(e))}</b> le ${fmtDate(it.date)} : ajouter un créneau ponctuel de <b>${it.start} à ${it.end}</b>`,
-        opts: (ms.length ? ms : PT.SITES.map(s => ({ site: s, pole: 'ACCUEIL' }))).map(m => ({ v: m.site + '|' + m.pole, l: placeLabel(m.site, m.pole) })),
-        apply: (tx, S2, v) => { const [site, pole] = v.split('|'); tx.put('extras', PT.uid('t'), { empId: e.id, site, pole, date: it.date, start: it.start, end: it.end, tag: null });
-          tx.log(`Basalte NT · horaires : ${PT.nameOf(S2, e.id)} ${it.start}-${it.end} le ${it.date}`); } });
-    }
-    if (it.type === 'echange') {
-      const w = ntEmp(it.withId, it.withName);
-      if (!w) return out.push({ key, ok: false, html: `Échange : fiche PT de <b>${esc(it.withName || '?')}</b> introuvable.` });
-      const o1 = PT.occurrences(S, e.id, it.date).filter(o => !o.cover);
-      if (!o1.length) return out.push({ key, ok: false, html: `Échange : <b>${esc(short(e))}</b> n’a pas de créneau libre le ${fmtDate(it.date)}. Fais-le à la main dans le planning.` });
-      const o2 = it.backDate ? PT.occurrences(S, w.id, it.backDate).filter(o => !o.cover) : [];
-      const opts = [];
-      o1.forEach((a, i) => { if (it.backDate && o2.length) o2.forEach((b, j) => opts.push({ v: i + '|' + j, l: `${short(w)} prend ${occLbl(a)} · ${short(e)} rend ${occLbl(b)}` }));
-        else opts.push({ v: i + '|', l: `${short(w)} prend ${occLbl(a)}` }); });
-      return out.push({ key, ok: true, mark, html: `Échange : <b>${esc(short(e))}</b> ⇄ <b>${esc(short(w))}</b> le ${fmtDate(it.date)}${it.backDate ? (o2.length ? ` · rendu le ${fmtDate(it.backDate)}` : ` · <span class="muted">rien à rendre trouvé le ${fmtDate(it.backDate)} (créneau de ${esc(short(w))} introuvable)</span>`) : ''}`,
-        opts, apply: (tx, S2, v) => {
-          const [i, j] = v.split('|');
-          PT.setCover(tx, S2, PT.occurrences(S2, e.id, it.date).filter(o => !o.cover)[+i], w.id, true);
-          if (j !== '' && j != null && it.backDate) { const b = PT.occurrences(S2, w.id, it.backDate).filter(o => !o.cover)[+j]; if (b) PT.setCover(tx, S2, b, e.id, true); }
-        } });
-    }
-  });
-  return out;
-}
-ACT.ntPropose = d => {
-  const n = (ST.nt.notes || {})[d.id]; if (!n) return;
-  const P = ntProposals(n);
-  const el = openModal({ title: 'Proposer la modification · ' + esc(ntTitle(n)), cls: 'lg', body: `
-    <p class="small muted" style="margin-bottom:10px">Coche ce qui doit être appliqué au planning. Rien n’est modifié avant « Appliquer ».</p>
-    ${P.map(p => `<div class="card" style="margin-bottom:8px;${p.ok ? '' : 'opacity:.75'}"><label class="row" style="align-items:flex-start;gap:10px;cursor:${p.ok ? 'pointer' : 'default'}">
-      ${p.ok ? `<input type="checkbox" data-k="${p.key}" checked style="margin-top:3px">` : '<span class="chip warn">!</span>'}<span class="grow">${p.html}</span></label>
-      ${p.ok && p.opts && p.opts.length > 1 ? `<select data-o="${p.key}" style="margin-top:8px;width:100%">${p.opts.map(o => `<option value="${esc(o.v)}"${o.on ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select>` : ''}
-      ${p.ok && p.opts && p.opts.length === 1 ? `<div class="small muted" style="margin-top:6px">${esc(p.opts[0].l)}</div>` : ''}</div>`).join('') || '<div class="empty">Rien à proposer pour cette note.</div>'}`,
-    foot: `<button class="btn" data-x="no">Annuler</button>${P.some(p => p.ok) ? '<button class="btn pri" data-x="go">Appliquer</button>' : ''}` });
-  el.addEventListener('click', async e => {
-    const x = e.target.closest('[data-x]'); if (!x) return;
-    if (x.dataset.x === 'no') return el.remove();
-    const chosen = P.filter(p => p.ok && $(`[data-k="${p.key}"]`, el) && $(`[data-k="${p.key}"]`, el).checked);
-    if (!chosen.length) return toast('Rien de coché');
-    const val = p => { const s = $(`[data-o="${p.key}"]`, el); return s ? s.value : (p.opts && p.opts[0] ? p.opts[0].v : null); };
-    try {
-      Store.run((tx, S) => { chosen.forEach(p => p.apply(tx, S, val(p))); }, { undo: 'Basalte NT · ' + ntTitle(n) });
-    } catch (err) { console.error(err); return toast('Échec : ' + err.message, 6000); }
-    el.remove();
-    const up = {}; chosen.concat(P.filter(p => p.markOnly)).forEach(p => { up[p.mark || p.markOnly] = { t: Date.now(), by: Store.ntName() || Store.user }; });
-    up[`notes/${n.id}/log/g${Date.now().toString(36)}`] = { t: Date.now(), by: (Store.ntName() || Store.user) + ' (PT)', txt: `Appliqué au planning (${chosen.length})` };
-    Store.ntUpdate(up).catch(() => {});
-    render();
-    if (await confirmBox(`${chosen.length} modification(s) appliquée(s) au planning. Tu peux l’annuler avec « Annuler cette opération ».<br><br>Marquer la note comme <b>traitée</b> ?`, 'Marquer traitée', false)) ntMark(n.id, true).then(() => toast('Note traitée'));
-  });
 };
 
 /* ═══════════════════════════════════════════════════════════
@@ -3551,7 +3384,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { we
     if (!u) { showLogin(true); render(); return; }
     showLogin(false);
     const pending = await Store.goOnline(u);
-    render(); weekendAuto(); rhWatch(true); ntStart();
+    render(); weekendAuto(); rhWatch(true);
     if (pending && (pending.report.employeesNew > 0)) migrationPrompt(pending);
   });
   go.addEventListener('click', async () => {
