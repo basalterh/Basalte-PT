@@ -3176,7 +3176,7 @@ ACT.openPrint = d => {
   V.menu = false; render();
   const [a, b] = viewRange(), type = d.t || 'plan', mon = PT.mondayOf(V.date);
   ST.prEl = openModal({ title: 'Imprimer / PDF', body: `
-    <div class="fg"><label class="f">Document</label><select id="pr_t"><option value="plan"${type === 'plan' ? ' selected' : ''}>Planning (une page par semaine)</option><option value="recap"${type === 'recap' ? ' selected' : ''}>Récapitulatif des heures</option></select></div>
+    <div class="fg"><label class="f">Document</label><select id="pr_t"><option value="plan"${type === 'plan' ? ' selected' : ''}>Planning tel qu'affiché (une page par ${V.view === 'month' ? 'mois' : 'semaine'})</option><option value="recap"${type === 'recap' ? ' selected' : ''}>Récapitulatif des heures</option></select></div>
     <div class="row"><div class="grow fg"><label class="f">Du</label><input type="date" id="pr_a" value="${type === 'recap' ? ST.rc.from : mon}"></div><div class="grow fg"><label class="f">Au</label><input type="date" id="pr_b" value="${type === 'recap' ? ST.rc.to : PT.addDays(mon, 6)}"></div></div>
     <div class="info-box">Filtres actuels : ${V.site.length ? V.site.join(' + ') : 'tous les sites'} · ${V.pole.length ? V.pole.map(poleLabel).join(' + ') : 'tous les pôles'}${V.empId ? ' · ' + esc(full(emp(V.empId))) : ''}. Pour changer, ferme cette fenêtre et utilise les filtres à gauche.</div>`,
     foot: '<button class="btn pri" data-a="prGo">Générer le PDF</button>' });
@@ -3192,9 +3192,13 @@ ACT.prGo = async () => {
   const el = ST.prEl, t = $('#pr_t', el).value, a = $('#pr_a', el).value, b = $('#pr_b', el).value;
   if (!a || !b || b < a) return toast('Période invalide');
   try {
-    const J = await loadJsPdf(), doc = new J({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const J = await loadJsPdf(); let doc = new J({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const scope = `${V.site.length ? V.site.join(' + ') : 'Tous les sites'} · ${V.pole.length ? V.pole.map(poleLabel).join(' + ') : 'tous les pôles'}`;
-    if (t === 'plan') pdfPlan(doc, a, b, scope); else pdfRecap(doc, a, b, scope);
+    if (t === 'plan') {
+      let done = false;
+      if (!isMobile()) { try { await pdfPlanShot(doc, a, b, scope); done = true; } catch (e) { console.warn('PDF capture', e); } }
+      if (!done) { doc = new J({ orientation: 'landscape', unit: 'mm', format: 'a4' }); pdfPlan(doc, a, b, scope); }
+    } else pdfRecap(doc, a, b, scope);
     doc.save(`basalte-pt_${t}_${a}_${b}.pdf`); el.remove();
   } catch (e) { toast(e.message, 5000); }
 };
@@ -3221,7 +3225,7 @@ function pdfPlan(doc, from, to, scope) {
     header();
     const ids = Object.keys(by).sort((p, q) => PT.norm(full(emp(p))).localeCompare(PT.norm(full(emp(q)))));
     ids.forEach(id => {
-      const cols = by[id], lines = Math.max(1, ...cols.map(c => c.reduce((n, b) => n + (b.sub ? 2 : 1), 0))), h = Math.max(9, lines * 3.6 + 3);
+      const cols = by[id], multi = V.site.length !== 1 || V.pole.length !== 1, lines = Math.max(1, ...cols.map(c => c.reduce((n, b) => n + (b.sub || multi ? 2 : 1), 0))), h = Math.max(9, lines * 3.6 + 3);
       if (y + h > 200) { doc.addPage(); pdfHead(doc, `Planning - semaine du ${fmtDate(w)} (suite)`, scope); y = 22; header(); }
       const e = emp(id);
       doc.setDrawColor(200); doc.rect(X0, y, 277, h);
@@ -3242,6 +3246,36 @@ function pdfPlan(doc, from, to, scope) {
     });
     if (!ids.length) { doc.setFontSize(10); doc.text('Aucun créneau cette semaine.', X0, y + 10); }
   });
+}
+
+function loadH2C() {
+  return new Promise((res, rej) => {
+    if (window.html2canvas) return res(window.html2canvas);
+    const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+    s.onload = () => res(window.html2canvas); s.onerror = () => rej(new Error('Bibliothèque de capture indisponible')); document.head.appendChild(s);
+  });
+}
+// PDF du planning « tel qu'à l'écran » : on affiche chaque semaine (ou mois) avec la vue et les filtres actuels, puis on la capture.
+async function pdfPlanShot(doc, from, to, scope) {
+  const h2c = await loadH2C(), keep = { date: V.date, view: V.view, wkDay: V.wkDay };
+  const month = V.view === 'month';
+  const pages = month ? (() => { const out = [], a = PT.pdate(from), z = PT.pdate(to); for (let d = new Date(a.getFullYear(), a.getMonth(), 1); d <= z; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) out.push(PT.dstr(d)); return out; })() : PT.weeksIn(from, to);
+  if (!month) V.view = 'week';
+  const bg = getComputedStyle(document.body).backgroundColor; let first = true;
+  try {
+    for (const w of pages) {
+      V.date = w; if (!month) V.wkDay = 'all'; render();
+      const main = $('#main'); main.scrollTop = 0;
+      const cv = await h2c(main, { scale: 2, backgroundColor: bg, logging: false, useCORS: true, width: main.scrollWidth, height: main.scrollHeight, windowWidth: Math.max(main.scrollWidth, window.innerWidth), windowHeight: main.scrollHeight + 200,
+        onclone: d => { const m = d.getElementById('main'); m.style.cssText += ';overflow:visible;height:auto;max-height:none;position:static;inset:auto;transform:none'; d.querySelectorAll('#main .add,#main [data-a=addSlot]').forEach(x => { x.style.display = 'none'; }); } });
+      if (!first) doc.addPage(); first = false;
+      const lab = month ? `${PT.MONTHS[PT.pdate(w).getMonth()]} ${PT.pdate(w).getFullYear()}` : `semaine du ${fmtDate(w)}`;
+      doc.setFillColor(...(bg.match(/\d+/g) || [255, 255, 255]).slice(0, 3).map(Number)); doc.rect(0, 0, 297, 210, 'F');
+      pdfHead(doc, `Planning - ${lab}`, scope);
+      const maxW = 281, maxH = 182, k = Math.min(maxW / cv.width, maxH / cv.height), iw = cv.width * k, ih = cv.height * k;
+      doc.addImage(cv.toDataURL('image/png'), 'PNG', (297 - iw) / 2, 22, iw, ih, undefined, 'FAST');
+    }
+  } finally { V.date = keep.date; V.view = keep.view; V.wkDay = keep.wkDay; render(); }
 }
 function pdfRecap(doc, from, to, scope) {
   const saved = ST.rc.from, savedT = ST.rc.to; ST.rc.from = from; ST.rc.to = to; const rows = rcRows(); ST.rc.from = saved; ST.rc.to = savedT;
