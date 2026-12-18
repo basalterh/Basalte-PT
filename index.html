@@ -3502,12 +3502,15 @@ ACT.replPdf = async () => {
    « Proposer la modification » prépare le changement dans le planning ; rien n'est écrit sans validation. */
 ST.nt = { notes: null, err: null };
 const NT_T = {
-  echange: { l: 'Échange', i: '⇄', c: '#60a5fa' }, absence: { l: 'Absence / congé', i: '✈', c: '#c084fc' }, horaires: { l: 'Horaires', i: '◷', c: '#5dd9d3' },
+  echange: { l: 'Échange', i: '⇄', c: '#60a5fa' }, absence: { l: 'Absence', i: '✈', c: '#c084fc' }, horaires: { l: 'Horaires', i: '◷', c: '#5dd9d3' },
   sup: { l: 'Heures sup.', i: '+', c: '#4ade80' }, dues: { l: 'Heures dues', i: '−', c: '#ff7f7f' }, event: { l: 'Événement', i: '★', c: '#fbbf24' }, cas: { l: 'Cas particulier', i: '!', c: '#fb923c' }
 };
 const ntItems = n => Object.values(n.items || {}).filter(Boolean).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 const ntLines = n => Object.values(n.lines || {}).filter(Boolean).sort((a, b) => (a.order || 0) - (b.order || 0));
-const ntDate = n => n.kind === 'event' ? n.date || '' : (ntItems(n)[0] || {}).date || '';
+// Jour concerné (facultatif dans NT) et date de la note (remplie automatiquement dans NT)
+const ntDate = n => n.kind === 'event' ? n.date || '' : (ntItems(n).find(i => i.date) || {}).date || '';
+const ntNoted = n => (ntItems(n)[0] || {}).noted || (n.createdAt ? PT.dstr(new Date(n.createdAt)) : '');
+const ntMonth = n => ntDate(n) || ntNoted(n) || '';
 const ntTitle = n => n.kind === 'event' ? (n.title || 'Événement') : (n.empName || (NT_T[(ntItems(n)[0] || {}).type] || NT_T.cas).l);
 const ntTodo = () => Object.values(ST.nt.notes || {}).filter(n => n && n.status !== 'done').length;
 const ntH = h => { const m = Math.round((+h || 0) * 60); return `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`; };
@@ -3532,12 +3535,12 @@ function ntEmp(rhId, name) {
 }
 function ntItemText(it) {
   switch (it.type) {
-    case 'echange': return `Échange avec <b>${esc(it.withName || '?')}</b> le ${ntD(it.date)}${it.backDate ? ` · rendu le ${ntD(it.backDate)}` : ''}`;
-    case 'absence': return it.to && it.to !== it.date ? `Absent du ${ntD(it.date)} au ${ntD(it.to)}` : `Absent le ${ntD(it.date)}`;
+    case 'echange': return `Échange avec <b>${esc(it.withName || '?')}</b>${it.date ? ' le ' + ntD(it.date) : ' <span class="muted">(jour non précisé)</span>'}${it.backDate ? ` · rendu le ${ntD(it.backDate)}` : ''}`;
+    case 'absence': return !it.date ? `Absence${it.to ? ' jusqu’au ' + ntD(it.to) : ' <span class="muted">(jour non précisé)</span>'}` : it.to && it.to !== it.date ? `Absent du ${ntD(it.date)} au ${ntD(it.to)}` : `Absent le ${ntD(it.date)}`;
     case 'horaires': return `<b>${esc(it.start || '?')} – ${esc(it.end || '?')}</b> le ${ntD(it.date)}`;
-    case 'sup': return `<b>+ ${ntH(it.hours)}</b> le ${ntD(it.date)} <span class="muted small">(à reporter au pointage)</span>`;
-    case 'dues': return `Doit <b>${ntH(it.hours)}</b> · ${ntD(it.date)} <span class="muted small">(à reporter au pointage)</span>`;
-    default: return ntD(it.date);
+    case 'sup': return `<b>+ ${ntH(it.hours)}</b>${it.date ? ' le ' + ntD(it.date) : ''} <span class="muted small">(à reporter au pointage)</span>`;
+    case 'dues': return `Doit <b>${ntH(it.hours)}</b>${it.date ? ' · ' + ntD(it.date) : ''} <span class="muted small">(à reporter au pointage)</span>`;
+    default: return it.date ? ntD(it.date) : '<span class="muted">Sans jour précis</span>';
   }
 }
 function ntAlert(n) {
@@ -3556,7 +3559,7 @@ function ntCard(n) {
     : ntItems(n).map(i => `<div class="ntit"><i style="--c:${(NT_T[i.type] || NT_T.cas).c}">${(NT_T[i.type] || NT_T.cas).i}</i><div>${ntItemText(i)}${i.applied ? ' <span class="chip ok">appliqué</span>' : ''}${i.type === 'sup' || i.type === 'dues' ? ` <span class="chip ${ntCounted(n, i) ? 'ok' : ''}">${ntCounted(n, i) ? 'compté au total' : 'rappel seulement'}</span> <button class="btn sm" data-a="ntCount" data-id="${esc(n.id)}" data-i="${esc(i.id)}">${ntCounted(n, i) ? 'Retirer du total' : 'Ajouter au total'}</button>` : ''}${i.motif ? `<div class="muted small">${esc(i.motif)}</div>` : ''}</div></div>`).join('');
   return `<div class="ntc ${done ? 'done' : 'todo'}" style="--c:${col}">
     <div class="row"><b class="grow">${esc(ntTitle(n))}</b>${ntAlert(n)}</div>${body}
-    <div class="row wrap" style="margin-top:8px"><span class="muted small grow">Notée par ${esc(n.authorName || '?')}${done && n.doneBy ? ` · traitée par ${esc(n.doneBy)}` : ''}</span>
+    <div class="row wrap" style="margin-top:8px"><span class="muted small grow">Notée par ${esc(n.authorName || '?')}${ntNoted(n) ? ' le ' + fmtDate(ntNoted(n)) : ''}${done && n.doneBy ? ` · traitée par ${esc(n.doneBy)}` : ''}</span>
       <button class="btn sm" data-a="ntEdit" data-id="${esc(n.id)}">Modifier</button>
       ${!done && ntCanPropose(n) ? `<button class="btn sm" data-a="ntPropose" data-id="${esc(n.id)}">Proposer la modification</button>` : ''}
       <button class="btn sm ${done ? '' : 'pri'}" data-a="ntDone" data-id="${esc(n.id)}">${done ? 'Remettre à traiter' : '✓ Traité'}</button></div></div>`;
@@ -3567,7 +3570,7 @@ function ntHtml() {
   if (!ST.nt.notes) return `<div class="pad">${rcHead()}<div class="empty">${Store.mode === 'online' ? 'Chargement des notes…' : 'Connecte-toi en ligne pour voir les notes de Basalte NT.'}</div></div>`;
   const all = Object.values(ST.nt.notes).filter(Boolean), ym = R.from.slice(0, 7);
   const todo = all.filter(n => n.status !== 'done').sort((a, b) => (ntDate(a) || '9').localeCompare(ntDate(b) || '9'));
-  const done = all.filter(n => n.status === 'done' && ntDate(n).slice(0, 7) === ym).sort((a, b) => ntDate(a).localeCompare(ntDate(b)));
+  const done = all.filter(n => n.status === 'done' && ntMonth(n).slice(0, 7) === ym).sort((a, b) => ntMonth(a).localeCompare(ntMonth(b)));
   const mName = `${PT.MONTHS[+ym.slice(5) - 1].toLowerCase()} ${ym.slice(0, 4)}`;
   return `<div class="pad">${rcHead()}
     <h3 class="nth">À traiter <span class="muted">· ${todo.length}</span></h3>
@@ -3587,15 +3590,15 @@ ACT.ntDone = d => { const n = (ST.nt.notes || {})[d.id]; if (n) ntMark(d.id, n.s
 // Heures sup / dues d'une note ajoutées au total : enregistrées DANS PT (collection noteHours). La note de NT n'est pas modifiée.
 const ntCid = (n, i) => n.id + '_' + i.id;
 const ntCounted = (n, i) => !!(S_().noteHours || {})[ntCid(n, i)];
-const ntRec = (n, i, e) => ({ empId: e.id, date: i.date, mins: Math.round(+i.hours * 60), kind: i.type, motif: i.motif || '', by: n.authorName || '', noteId: n.id, itemId: i.id });
+const ntRec = (n, i, e) => ({ empId: e.id, date: i.date || i.noted || ntNoted(n), mins: Math.round(+i.hours * 60), kind: i.type, motif: i.motif || '', by: n.authorName || '', noteId: n.id, itemId: i.id });
 ACT.ntCount = d => {
   const n = (ST.nt.notes || {})[d.id], it = n && Object.values(n.items || {}).find(x => x && x.id === d.i); if (!it) return;
   const id = ntCid(n, it), S = S_();
   if (S.noteHours && S.noteHours[id]) { Store.run((tx, S2) => { tx.del('noteHours', id); tx.log(`Note NT : heures retirées du total — ${n.empName || ''}`); }); toast('Retiré du total'); render(); return; }
   const e = ntEmp(n.empId, n.empName);
   if (!e) return toast('Fiche PT introuvable pour « ' + (n.empName || '?') + ' » : lie-la à RH ou ajoute-la, puis réessaie', 5000);
-  if (!(+it.hours > 0) || !it.date) return toast('Renseigne d’abord la date et les heures avec « Modifier »', 4000);
-  Store.run((tx, S2) => { const old = S2.noteHours[id]; tx.put('noteHours', id, { ...ntRec(n, it, e), ...(old && old.settled ? { settled: true } : {}) }); tx.log(`Note NT : ${ntH(it.hours)} ${it.type === 'sup' ? 'supp.' : 'dues'} ajoutées au total — ${PT.nameOf(S2, e.id)} le ${it.date}${it.motif ? ' (' + it.motif + ')' : ''}`); });
+  if (!(+it.hours > 0) || !(it.date || it.noted || ntNoted(n))) return toast('Renseigne d’abord la date et les heures avec « Modifier »', 4000);
+  Store.run((tx, S2) => { const old = S2.noteHours[id]; tx.put('noteHours', id, { ...ntRec(n, it, e), ...(old && old.settled ? { settled: true } : {}) }); tx.log(`Note NT : ${ntH(it.hours)} ${it.type === 'sup' ? 'supp.' : 'dues'} ajoutées au total — ${PT.nameOf(S2, e.id)} le ${it.date || it.noted || ntNoted(n)}${it.motif ? ' (' + it.motif + ')' : ''}`); });
   toast('Ajouté au total du Récap'); render();
 };
 // Si la note est corrigée après coup, les heures déjà comptées dans PT suivent
@@ -3658,6 +3661,7 @@ function ntProposals(n) {
   ntItems(n).filter(i => NT_CAN.includes(i.type) && !i.applied).forEach(it => {
     const key = 'i' + it.id, mark = `notes/${n.id}/items/${it.id}/applied`;
     if (!e) return out.push({ key, ok: false, html: `<b>${esc(n.empName || '?')}</b> : fiche PT introuvable (lie-la à RH ou ajoute-la à la main).` });
+    if (!it.date) return out.push({ key, ok: false, html: `${esc((NT_T[it.type] || NT_T.cas).l)} de <b>${esc(short(e))}</b> : jour concerné non précisé dans la note. Complète-le avec « Modifier ».` });
     if (it.type === 'absence') {
       const to = it.to && it.to >= it.date ? it.to : it.date;
       const ex = Object.values(S.absences).find(a => a.empId === e.id && a.from <= to && a.to >= it.date);
